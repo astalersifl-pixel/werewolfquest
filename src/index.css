@@ -1,0 +1,134 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'DotGothic16', 'JetBrains Mono', monospace;
+    --font-sans: 'Noto Sans JP', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    background-color: #1e1713;
+    color: #f5efe8;
+    overflow-x: hidden;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+  letter-spacing: 0.03em;
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.pixel-art {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.pixel-frame {
+  box-shadow:
+    inset 0 0 0 2px rgba(254, 243, 199, 0.14),
+    0 3px 0 0 rgba(15, 10, 7, 0.55);
+}
+
+.pixel-text-shadow {
+  text-shadow: 3px 3px 0 #140e0a;
+}
+
+/* Custom sleek warm dark scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(30, 23, 19, 0.65);
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(229, 169, 60, 0.5);
+}
+
+@keyframes pixel-fall {
+  0% {
+    transform: translate3d(0, -12vh, 0) rotate(0deg);
+    opacity: 0;
+  }
+  10% {
+    opacity: 0.95;
+  }
+  85% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate3d(var(--drift-x, 24px), 112vh, 0) rotate(var(--spin-deg, 180deg));
+    opacity: 0;
+  }
+}
+
+@keyframes pixel-rise {
+  0% {
+    transform: translate3d(0, 108vh, 0) scale(0.85);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.95;
+  }
+  80% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(var(--drift-x, -20px), -14vh, 0) scale(1.1);
+    opacity: 0;
+  }
+}
+
+@keyframes pixel-glide {
+  0% {
+    transform: translate3d(-15vw, 0, 0) scale(0.95);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.92;
+  }
+  50% {
+    transform: translate3d(52vw, var(--wave-y, -28px), 0) scale(1.05);
+    opacity: 0.95;
+  }
+  88% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate3d(115vw, var(--drift-y, -18px), 0) scale(0.95);
+    opacity: 0;
+  }
+}
+
+@keyframes pixel-twinkle {
+  0%, 100% {
+    transform: scale(0.75);
+    opacity: 0.35;
+  }
+  50% {
+    transform: scale(1.15);
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

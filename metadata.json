@@ -1,0 +1,8 @@
+{
+  "name": "人狼Quest",
+  "description": "昼の会議と3ターンの夜行動で駆け引きするダークファンタジー人狼RPGブラウザゲーム",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
