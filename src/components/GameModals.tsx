@@ -1,6 +1,16 @@
 import React, { useEffect, useRef } from 'react';
-import { MessageSquare, Mic, MicOff, Send, Users, X } from 'lucide-react';
-import { GameState, Player, VoicePeerInfo } from '../types/game';
+import { MessageSquare, Mic, MicOff, Send, Shield, Users, X } from 'lucide-react';
+import {
+  GameState,
+  Player,
+  ROLE_DESCRIPTIONS,
+  ROLE_LABELS,
+  Role,
+  StartingTrait,
+  TRAIT_LABELS,
+  VoicePeerInfo,
+} from '../types/game';
+import { RoleArtwork } from './PixelArtwork';
 
 export const ROSTER_ROLE_OPTIONS = [
   '役職: ?',
@@ -11,7 +21,7 @@ export const ROSTER_ROLE_OPTIONS = [
   '一般冒険者',
   '悪魔憑き',
   'お人よし',
-  '闇堕ち',
+  '道化師（てるてる）',
   '中毒者',
   '老人',
 ];
@@ -155,7 +165,14 @@ export const RosterModal: React.FC<RosterModalProps> = ({
                   {state.settings.mode === 'online' && p.isHuman && p.connected === false && (
                     <span className="text-slate-500">· 離席</span>
                   )}
-                  {isCurrent && p.alive && <span className="text-amber-300">· 行動中</span>}
+                  {p.alive &&
+                    (state.readyPlayerIds.includes(p.id) ? (
+                      <span className="text-emerald-300">· 選択済</span>
+                    ) : state.settings.mode === 'pass_and_play' && isCurrent ? (
+                      <span className="text-amber-300">· 入力中</span>
+                    ) : (
+                      <span className="text-amber-300">· 選択中</span>
+                    ))}
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -350,6 +367,131 @@ export const LogModal: React.FC<LogModalProps> = ({
             </form>
           </div>
         )}
+      </div>
+    </div>
+  );
+};
+
+interface RolesModalProps {
+  open: boolean;
+  onClose: () => void;
+  state: GameState;
+}
+
+const ROLE_ORDER: Role[] = ['adventurer', 'werewolf', 'accomplice', 'vampire'];
+
+const ROLE_COUNT_ACCENT: Record<Role, string> = {
+  adventurer: 'text-amber-300',
+  werewolf: 'text-red-300',
+  accomplice: 'text-orange-300',
+  vampire: 'text-purple-300',
+};
+
+export const RolesModal: React.FC<RolesModalProps> = ({ open, onClose, state }) => {
+  useEffect(() => {
+    if (!open) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const { roles, traitConfig } = state.settings;
+  const totalRoles = ROLE_ORDER.reduce((sum, r) => sum + (roles[r] ?? 0), 0);
+  const enabledTraits = (Object.keys(traitConfig) as StartingTrait[]).filter(
+    (k) => traitConfig[k].enabled && traitConfig[k].weight > 0
+  );
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="roles-modal-title"
+    >
+      <div
+        className="w-full max-w-lg max-h-[85vh] bg-[#2a201a] border border-white/15 rounded-xl overflow-hidden flex flex-col"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <Shield className="w-4 h-4 text-amber-300 shrink-0" />
+            <h2 id="roles-modal-title" className="font-display text-base font-bold text-white truncate">
+              今回の役職構成
+            </h2>
+            <span className="text-slate-600">·</span>
+            <span className="text-xs font-mono-num text-slate-300 whitespace-nowrap">
+              計 {totalRoles}人
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-10 min-w-10 px-2.5 inline-flex items-center justify-center rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 hover:text-white cursor-pointer"
+            aria-label="役職構成を閉じる"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="overflow-y-auto p-4 space-y-3">
+          <div className="space-y-2">
+            {ROLE_ORDER.map((role) => {
+              const count = roles[role] ?? 0;
+              return (
+                <div
+                  key={role}
+                  className={`p-3 rounded-xl border flex items-center gap-3 ${
+                    count > 0
+                      ? 'bg-[#19130f] border-white/12'
+                      : 'bg-[#19130f]/55 border-white/5 opacity-55'
+                  }`}
+                >
+                  <RoleArtwork role={role} sizeClass="w-11 h-11" className="shrink-0" />
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-display text-sm font-bold text-white">
+                        {ROLE_LABELS[role]}
+                      </span>
+                      <span
+                        className={`font-mono-num text-sm font-bold whitespace-nowrap ${
+                          count > 0 ? ROLE_COUNT_ACCENT[role] : 'text-slate-500'
+                        }`}
+                      >
+                        {count}人
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-300 leading-relaxed">
+                      {ROLE_DESCRIPTIONS[role]}
+                    </p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {enabledTraits.length > 0 && (
+            <div className="p-3 rounded-xl bg-[#19130f] border border-white/10 space-y-2">
+              <div className="text-xs font-semibold text-amber-200">
+                今回の有効な冒険者特性
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {enabledTraits.map((traitKey) => (
+                  <span
+                    key={traitKey}
+                    className="px-2 py-1 rounded bg-[#2a201a] border border-white/10 text-[11px] text-slate-200"
+                  >
+                    {TRAIT_LABELS[traitKey]}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

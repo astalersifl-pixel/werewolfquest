@@ -117,6 +117,18 @@ export interface WinnerInfo {
   winnerIds: string[];
 }
 
+export type QueuedAction =
+  | { kind: 'none' }
+  | { kind: 'workPick'; cardIndex: number; amount: number }
+  | { kind: 'buyItem'; itemId: ItemId }
+  | {
+      kind: 'informant';
+      infType: 'investigate' | 'bag_check' | 'grave_rob';
+      targetId: string;
+    }
+  | { kind: 'useItem'; itemUid: string; targetId?: string }
+  | { kind: 'transferItem'; itemUid: string; targetId: string };
+
 export interface GameState {
   screen: ScreenState;
   settings: GameSettings;
@@ -127,8 +139,12 @@ export interface GameState {
   serverNow?: number; // Server timestamp for clock-skew-free countdown sync
   globalSmokeTurns: number; // Global smoke effect duration in phase-turns (2 turns when triggered)
   players: Player[];
-  turnOrder: string[]; // Alive player IDs acting in current phase turn
+  turnOrder: string[]; // Alive human player IDs (used for pass-and-play stepping)
   activeTurnIndex: number;
+  pendingActions: Record<string, QueuedAction>; // Player ID -> queued action for current turn
+  readyPlayerIds: string[]; // Alive player IDs who confirmed "選択終了"
+  lastResolutionTurn: number; // Increments each time simultaneous actions resolve
+  lastDeathCount: number; // Deaths caused in the most recent resolution
   goodPersonQueue: string[]; // Human お人よし players choosing a $1 recipient at game start
   logs: LogEntry[];
   winner: WinnerInfo | null;
@@ -267,7 +283,7 @@ export const TRAIT_LABELS: Record<AdventurerTrait, string> = {
   normal: '一般冒険者',
   demon_possessed: '悪魔憑き',
   good_person: 'お人よし',
-  fallen_dark: '闇堕ち',
+  fallen_dark: '道化師（てるてる）',
   addict: '中毒者',
   elder: '老人',
 };

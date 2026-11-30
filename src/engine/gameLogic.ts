@@ -12,6 +12,7 @@ import {
   type LogEntry,
   type PhaseType,
   type Player,
+  type QueuedAction,
   type Role,
   type StartingTrait,
   type TraitConfig,
@@ -171,7 +172,8 @@ export function createInitialGameState(
   }
 
   const startPhase = settings.startPhase;
-  const turnOrder = players.map((p) => p.id);
+  const turnOrder = players.filter((p) => p.isHuman && p.alive).map((p) => p.id);
+  const initialReady = players.filter((p) => !p.isHuman && p.alive).map((p) => p.id);
 
   let screen: GameState['screen'] = 'PLAYING';
   if (goodPersonQueue.length > 0) {
@@ -191,6 +193,10 @@ export function createInitialGameState(
     players,
     turnOrder,
     activeTurnIndex: 0,
+    pendingActions: {},
+    readyPlayerIds: initialReady,
+    lastResolutionTurn: 0,
+    lastDeathCount: 0,
     goodPersonQueue,
     logs: [],
     winner: null,
@@ -306,8 +312,8 @@ export function evaluateVictory(players: Player[]): WinnerInfo | null {
   if (deadFallen) {
     return {
       faction: 'fallen_dark',
-      title: '闇堕ちの単独勝利',
-      subtitle: `${deadFallen.name}（闇堕ち）が倒れた瞬間、闇の契約が成就した！`,
+      title: '道化師（てるてる）の単独勝利',
+      subtitle: `${deadFallen.name}（道化師（てるてる））が倒れた瞬間、奇妙な笑みとともに勝利をさらった！`,
       winnerIds: [deadFallen.id],
     };
   }
@@ -416,7 +422,8 @@ export function performInformant(
   state: GameState,
   playerId: string,
   action: 'investigate' | 'bag_check' | 'grave_rob',
-  targetId: string
+  targetId: string,
+  allowRecentlyDeadTarget = false
 ): GameState {
   const next = structuredClone(state);
   const player = next.players.find((p) => p.id === playerId);
@@ -427,7 +434,7 @@ export function performInformant(
   const cost = getInformantCost(player, action, next.phase, next.nightTurn);
   if (player.money < cost) return state;
 
-  if (action === 'investigate' && !target.alive) return state;
+  if (action === 'investigate' && !allowRecentlyDeadTarget && !target.alive) return state;
   if (action === 'grave_rob' && target.alive) return state;
 
   player.money -= cost;
@@ -718,6 +725,219 @@ export function checkAndSetWinner(state: GameState): void {
   }
 }
 
+export function describeQueuedAction(
+  state: GameState,
+  _playerId: string,
+  action: QueuedAction
+): string {
+  switch (action.kind) {
+    case 'none':
+      return '行動しない（パス）';
+    case 'workPick':
+      return `仕事（カード ${action.cardIndex + 1}）`;
+    case 'buyItem': {
+      const meta = ITEM_CATALOG[action.itemId];
+      return `夜店で「${meta.name}」（${meta.price}ドル）を購入`;
+    }
+    case 'informant': {
+      const target = state.players.find((p) => p.id === action.targetId);
+      const label =
+        action.infType === 'investigate'
+          ? '情報収集'
+          : action.infType === 'bag_check'
+            ? '荷物調査'
+            : '墓荒らし';
+      return `${target?.name ?? '対象'} への${label}`;
+    }
+    case 'useItem': {
+      const actor = state.players.find((p) => p.id === _playerId);
+      const item = actor?.inventory.find((it) => it.uid === action.itemUid);
+      const itemName = item ? ITEM_CATALOG[item.id].name : 'アイテム';
+      const target = action.targetId
+        ? state.players.find((p) => p.id === action.targetId)
+        : undefined;
+      return target ? `${target.name} に「${itemName}」を使用` : `「${itemName}」を使用`;
+    }
+    case 'transferItem': {
+      const actor = state.players.find((p) => p.id === _playerId);
+      const item = actor?.inventory.find((it) => it.uid === action.itemUid);
+      const itemName = item ? ITEM_CATALOG[item.id].name : 'アイテム';
+      const target = state.players.find((p) => p.id === action.targetId);
+      return `${target?.name ?? '対象'} に「${itemName}」を譲渡`;
+    }
+  }
+}
+
+export function validateQueuedAction(
+  state: GameState,
+  playerId: string,
+  action: QueuedAction
+): boolean {
+  const player = state.players.find((p) => p.id === playerId);
+  if (!player || !player.alive) return false;
+  if (action.kind === 'none') return true;
+  if (isElderRestrictedNightTurn(player, state.phase, state.nightTurn)) return false;
+
+  if (state.phase === 'NIGHT') {
+    if (action.kind === 'workPick') {
+      if (player.role === 'adventurer' && player.trait === 'elder') return false;
+      return Number.isInteger(action.cardIndex) && action.cardIndex >= 0 && action.cardIndex < 3;
+    }
+    if (action.kind === 'buyItem') {
+      return canBuyItem(player, action.itemId).ok;
+    }
+    if (action.kind === 'informant') {
+      const target = state.players.find((p) => p.id === action.targetId);
+      if (!target || target.id === player.id) return false;
+      if (action.infType === 'grave_rob' && target.alive) return false;
+      if (action.infType !== 'grave_rob' && !target.alive) return false;
+      const cost = getInformantCost(player, action.infType, state.phase, state.nightTurn);
+      return player.money >= cost;
+    }
+    if (action.kind === 'useItem') {
+      const item = player.inventory.find((it) => it.uid === action.itemUid);
+      if (!item) return false;
+      if (!canUseItem(player, item, 'NIGHT').ok) return false;
+      const meta = ITEM_CATALOG[item.id];
+      if (!meta.requiresTarget) return true;
+      const target = state.players.find((p) => p.id === action.targetId);
+      if (!target || !target.alive) return false;
+      if (item.id !== 'super_potion' && target.id === player.id) return false;
+      return true;
+    }
+    return false;
+  }
+
+  // DAY phase
+  if (action.kind === 'useItem') {
+    const item = player.inventory.find((it) => it.uid === action.itemUid);
+    if (!item) return false;
+    if (!canUseItem(player, item, 'DAY').ok) return false;
+    const meta = ITEM_CATALOG[item.id];
+    if (!meta.requiresTarget) return true;
+    const target = state.players.find((p) => p.id === action.targetId);
+    if (!target || !target.alive) return false;
+    if (item.id !== 'super_potion' && target.id === player.id) return false;
+    return true;
+  }
+  if (action.kind === 'transferItem') {
+    const item = player.inventory.find((it) => it.uid === action.itemUid);
+    const target = state.players.find((p) => p.id === action.targetId);
+    return Boolean(item && target && target.alive && target.id !== player.id);
+  }
+  return false;
+}
+
+export function queuePlayerAction(
+  state: GameState,
+  playerId: string,
+  action: QueuedAction
+): GameState {
+  if (state.screen !== 'PLAYING' || state.winner) return state;
+  if (state.readyPlayerIds.includes(playerId)) return state;
+  if (!validateQueuedAction(state, playerId, action)) return state;
+
+  const next = structuredClone(state);
+  next.pendingActions[playerId] = action;
+  next.actionUsedThisTurn = action.kind !== 'none';
+  next.lastActionSummary =
+    action.kind === 'none' ? null : `予約中：${describeQueuedAction(next, playerId, action)}`;
+  return next;
+}
+
+export function clearPlayerAction(state: GameState, playerId: string): GameState {
+  if (state.screen !== 'PLAYING' || state.winner) return state;
+  if (state.readyPlayerIds.includes(playerId)) return state;
+
+  const next = structuredClone(state);
+  delete next.pendingActions[playerId];
+  next.actionUsedThisTurn = false;
+  next.lastActionSummary = null;
+  return next;
+}
+
+export function executeQueuedActionForActor(
+  state: GameState,
+  actorId: string,
+  action: QueuedAction
+): GameState {
+  const actor = state.players.find((p) => p.id === actorId);
+  if (!actor) return state;
+  if (!actor.alive) {
+    if (action.kind !== 'none') {
+      const next = structuredClone(state);
+      const deadActor = next.players.find((p) => p.id === actorId);
+      deadActor?.privateNotices.push('行動を実行する前に討伐されてしまった…');
+      return next;
+    }
+    return state;
+  }
+
+  switch (action.kind) {
+    case 'none':
+      return state;
+    case 'workPick': {
+      const res = performWork(state, actorId, action.amount);
+      return res;
+    }
+    case 'buyItem': {
+      const res = performBuyItem(state, actorId, action.itemId);
+      if (res === state) {
+        const next = structuredClone(state);
+        next.players
+          .find((p) => p.id === actorId)
+          ?.privateNotices.push('購入条件を満たせなかったため、購入できなかった。');
+        return next;
+      }
+      return res;
+    }
+    case 'informant': {
+      const res = performInformant(state, actorId, action.infType, action.targetId, true);
+      if (res === state) {
+        const next = structuredClone(state);
+        next.players
+          .find((p) => p.id === actorId)
+          ?.privateNotices.push('情報屋への依頼に失敗した。');
+        return next;
+      }
+      return res;
+    }
+    case 'useItem': {
+      const item = actor.inventory.find((it) => it.uid === action.itemUid);
+      if (!item) {
+        const next = structuredClone(state);
+        next.players
+          .find((p) => p.id === actorId)
+          ?.privateNotices.push('使用するアイテムが手元になかった。');
+        return next;
+      }
+      const meta = ITEM_CATALOG[item.id];
+      if (meta.requiresTarget) {
+        const target = state.players.find((p) => p.id === action.targetId);
+        if (!target || !target.alive) {
+          const next = structuredClone(state);
+          next.players
+            .find((p) => p.id === actorId)
+            ?.privateNotices.push('対象がすでに倒れていたため、アイテムの使用を取りやめた。');
+          return next;
+        }
+      }
+      return performUseItem(state, actorId, action.itemUid, action.targetId);
+    }
+    case 'transferItem': {
+      const target = state.players.find((p) => p.id === action.targetId);
+      if (!target || !target.alive) {
+        const next = structuredClone(state);
+        next.players
+          .find((p) => p.id === actorId)
+          ?.privateNotices.push('相手がすでに倒れていたため、アイテムを譲渡できなかった。');
+        return next;
+      }
+      return performTransferItem(state, actorId, action.itemUid, action.targetId);
+    }
+  }
+}
+
 export function advanceTurn(state: GameState): GameState {
   const next = structuredClone(state);
   if (next.winner) {
@@ -727,22 +947,7 @@ export function advanceTurn(state: GameState): GameState {
 
   next.actionUsedThisTurn = false;
   next.lastActionSummary = null;
-
-  let nextIdx = next.activeTurnIndex + 1;
-  while (nextIdx < next.turnOrder.length) {
-    const candidate = next.players.find((p) => p.id === next.turnOrder[nextIdx]);
-    if (candidate && candidate.alive) break;
-    nextIdx += 1;
-  }
-
-  if (nextIdx < next.turnOrder.length) {
-    next.activeTurnIndex = nextIdx;
-    const activePlayer = next.players.find((p) => p.id === next.turnOrder[nextIdx]);
-    if (next.settings.mode === 'pass_and_play' && activePlayer?.isHuman) {
-      next.screen = 'PASS_PRIVACY';
-    }
-    return next;
-  }
+  next.pendingActions = {};
 
   // If finishing a NIGHT turn and neither scream nor smoke occurred during this Night turn, log 静かな夜が続く…
   if (next.phase === 'NIGHT') {
@@ -770,10 +975,6 @@ export function advanceTurn(state: GameState): GameState {
     next.globalSmokeTurns = Math.max(0, next.globalSmokeTurns - 1);
   }
 
-  const aliveIds = next.players.filter((p) => p.alive).map((p) => p.id);
-  next.turnOrder = aliveIds;
-  next.activeTurnIndex = 0;
-
   if (next.phase === 'NIGHT') {
     if (next.nightTurn < 3) {
       next.nightTurn = (next.nightTurn + 1) as 1 | 2 | 3;
@@ -791,44 +992,53 @@ export function advanceTurn(state: GameState): GameState {
     }
   }
 
+  const aliveHumanIds = next.players.filter((p) => p.alive && p.isHuman).map((p) => p.id);
+  const aliveCpuIds = next.players.filter((p) => p.alive && !p.isHuman).map((p) => p.id);
+  next.turnOrder = aliveHumanIds;
+  next.activeTurnIndex = 0;
+  next.readyPlayerIds = aliveCpuIds;
+
   applyPhaseStartEffects(next);
   checkAndSetWinner(next);
 
-  if (!next.winner && next.settings.mode === 'pass_and_play') {
+  if (!next.winner && next.settings.mode === 'pass_and_play' && aliveHumanIds.length > 0) {
     next.screen = 'PASS_PRIVACY';
   }
 
   return next;
 }
 
-export function forceTransitionDayToNight(state: GameState): GameState {
-  if (state.phase !== 'DAY' || state.winner || state.screen === 'GAME_OVER') {
+export function finalizeSimultaneousTurn(
+  state: GameState,
+  allActorsActions: Record<string, QueuedAction>
+): GameState {
+  if (state.winner || state.screen === 'GAME_OVER') {
     return state;
   }
 
-  const next = structuredClone(state);
-  next.actionUsedThisTurn = false;
-  next.lastActionSummary = null;
+  const aliveBefore = new Set(state.players.filter((p) => p.alive).map((p) => p.id));
+  const randomExecutionOrder = shuffle(Array.from(aliveBefore));
 
-  if (next.globalSmokeTurns > 0) {
-    next.globalSmokeTurns = Math.max(0, next.globalSmokeTurns - 1);
+  let curr = structuredClone(state);
+  for (const actorId of randomExecutionOrder) {
+    if (curr.winner) break;
+    const action = allActorsActions[actorId] ?? { kind: 'none' };
+    curr = executeQueuedActionForActor(curr, actorId, action);
   }
 
-  const aliveIds = next.players.filter((p) => p.alive).map((p) => p.id);
-  next.turnOrder = aliveIds;
-  next.activeTurnIndex = 0;
-  next.phase = 'NIGHT';
-  next.nightTurn = 1;
-  if (next.settings.startPhase === 'NIGHT') {
-    next.cycle += 1;
+  const aliveAfterCount = curr.players.filter((p) => p.alive).length;
+  const deathCount = Math.max(0, aliveBefore.size - aliveAfterCount);
+  curr.lastResolutionTurn = (state.lastResolutionTurn ?? 0) + 1;
+  curr.lastDeathCount = deathCount;
+
+  if (curr.winner) {
+    curr.screen = 'GAME_OVER';
+    curr.pendingActions = {};
+    curr.readyPlayerIds = [];
+    curr.actionUsedThisTurn = false;
+    curr.lastActionSummary = null;
+    return curr;
   }
 
-  applyPhaseStartEffects(next);
-  checkAndSetWinner(next);
-
-  if (!next.winner && next.settings.mode === 'pass_and_play') {
-    next.screen = 'PASS_PRIVACY';
-  }
-
-  return next;
+  return advanceTurn(curr);
 }

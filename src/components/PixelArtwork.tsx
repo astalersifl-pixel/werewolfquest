@@ -139,23 +139,27 @@ export const TraitPixelSvg: React.FC<{ trait: AdventurerTrait }> = ({ trait }) =
         </svg>
       );
     case 'fallen_dark':
-      // Hooded dark figure with glowing magenta eye & cursed dark blade
+      // Mischievous pixel jester cap with golden bells & eerie teru-teru grin
       return (
         <svg viewBox="0 0 16 16" className="w-full h-full pixel-art" shapeRendering="crispEdges" aria-hidden="true">
-          <rect width="16" height="16" fill="#0f0b17" />
-          {/* Dark Hood */}
-          <rect x="4" y="2" width="8" height="3" fill="#1f2937" />
-          <rect x="3" y="4" width="10" height="6" fill="#111827" />
-          <rect x="5" y="5" width="6" height="4" fill="#030712" />
-          {/* Piercing magenta eyes */}
-          <rect x="6" y="7" width="1" height="1" fill="#e879f9" />
-          <rect x="9" y="7" width="1" height="1" fill="#e879f9" />
-          {/* Dark Cloak & Cursed Blade */}
-          <rect x="3" y="10" width="9" height="5" fill="#31102f" />
-          <rect x="12" y="4" width="1" height="8" fill="#cbd5e1" />
-          <rect x="13" y="3" width="1" height="7" fill="#9333ea" />
-          <rect x="11" y="11" width="3" height="1" fill="#64748b" />
-          <rect x="12" y="12" width="1" height="2" fill="#475569" />
+          <rect width="16" height="16" fill="#1b1122" />
+          {/* Two-pronged Jester Hat + Golden Bells */}
+          <rect x="2" y="2" width="2" height="2" fill="#facc15" />
+          <rect x="12" y="2" width="2" height="2" fill="#facc15" />
+          <rect x="3" y="3" width="3" height="3" fill="#c026d3" />
+          <rect x="10" y="3" width="3" height="3" fill="#e11d48" />
+          <rect x="5" y="4" width="6" height="2" fill="#a21caf" />
+          {/* Pale Teru-Teru Head */}
+          <rect x="5" y="6" width="6" height="5" fill="#f5efe8" />
+          {/* Mischievous Eyes & Grin */}
+          <rect x="6" y="7" width="1" height="2" fill="#be123c" />
+          <rect x="9" y="7" width="1" height="2" fill="#be123c" />
+          <rect x="6" y="10" width="4" height="1" fill="#701a75" />
+          {/* Ruffled Jester Collar & Teru-Teru Cloak */}
+          <rect x="4" y="11" width="8" height="1" fill="#fde047" />
+          <rect x="4" y="12" width="3" height="3" fill="#c026d3" />
+          <rect x="7" y="12" width="2" height="3" fill="#f5efe8" />
+          <rect x="9" y="12" width="3" height="3" fill="#e11d48" />
         </svg>
       );
     case 'elder':

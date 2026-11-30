@@ -13,18 +13,18 @@ import {
 } from './types/game';
 import {
   addChatMessage,
-  advanceTurn,
   applyGoodPersonGift,
+  clearPlayerAction,
   createInitialGameState,
-  forceTransitionDayToNight,
   getPhaseLabel,
-  performBuyItem,
-  performInformant,
-  performTransferItem,
-  performUseItem,
-  performWork,
+  queuePlayerAction,
 } from './engine/gameLogic';
-import { runCpuTurn } from './engine/aiAgent';
+import { applyCpuDayChats } from './engine/aiAgent';
+import {
+  forceTransitionDayToNight,
+  markPlayerEndSelection,
+  runCpuOnlySimultaneousTurn,
+} from './engine/turnResolver';
 import { TitleSetupScreen } from './components/TitleSetupScreen';
 import { RulesModal } from './components/RulesModal';
 import { PrivacyScreen } from './components/PrivacyScreen';
@@ -70,14 +70,37 @@ export default function App() {
   const wsRef = useRef<WebSocket | null>(null);
   const lastCueKeyRef = useRef<string>('');
   const revealedPlayersRef = useRef<Set<string>>(new Set());
+  const prevAliveMapRef = useRef<Record<string, boolean>>({});
 
-  // Trigger Role Reveal at game start and dramatic transition overlays on Day, Night, and Victory
+  // Trigger Role Reveal at game start and dramatic transition overlays on Self-Death, Day, Night, and Victory
   useEffect(() => {
     if (!gameState) {
       lastCueKeyRef.current = '';
       revealedPlayersRef.current.clear();
+      prevAliveMapRef.current = {};
       return;
     }
+
+    const prevAliveMap = prevAliveMapRef.current;
+
+    const viewerPlayer =
+      gameState.settings.mode === 'online'
+        ? gameState.players.find((p) => p.id === gameState.viewerPlayerId)
+        : gameState.settings.mode === 'solo'
+          ? gameState.players[0]
+          : gameState.players.find(
+              (p) => p.id === gameState.turnOrder[gameState.activeTurnIndex]
+            );
+
+    const justSelfDied = Boolean(
+      viewerPlayer && prevAliveMap[viewerPlayer.id] === true && !viewerPlayer.alive
+    );
+
+    const nextAliveMap: Record<string, boolean> = {};
+    for (const p of gameState.players) {
+      nextAliveMap[p.id] = p.alive;
+    }
+    prevAliveMapRef.current = nextAliveMap;
 
     if (gameState.screen === 'GAME_OVER' && gameState.winner) {
       const vKey = `VICTORY_${gameState.winner.faction}_${gameState.cycle}`;
@@ -90,18 +113,10 @@ export default function App() {
     }
 
     if (gameState.screen === 'PLAYING') {
-      const viewerPlayer =
-        gameState.settings.mode === 'online'
-          ? gameState.players.find((p) => p.id === gameState.viewerPlayerId)
-          : gameState.settings.mode === 'solo'
-            ? gameState.players[0]
-            : gameState.players.find(
-                (p) => p.id === gameState.turnOrder[gameState.activeTurnIndex]
-              );
-
       if (
         viewerPlayer &&
         viewerPlayer.isHuman &&
+        viewerPlayer.alive &&
         !revealedPlayersRef.current.has(viewerPlayer.id)
       ) {
         revealedPlayersRef.current.add(viewerPlayer.id);
@@ -125,6 +140,20 @@ export default function App() {
           phase: gameState.phase,
           player: viewerPlayer,
           fellowWolfNames,
+        });
+        return;
+      }
+
+      if (justSelfDied && viewerPlayer) {
+        lastCueKeyRef.current = `${gameState.phase}_${gameState.cycle}`;
+        sound.playDeath();
+        setDramaticCue({
+          kind: 'DEATH',
+          isSelf: true,
+          playerName: viewerPlayer.name,
+          cycle: gameState.cycle,
+          phaseLabel: getPhaseLabel(gameState.phase, gameState.nightTurn),
+          deathReason: viewerPlayer.deathReason,
         });
         return;
       }
@@ -181,6 +210,7 @@ export default function App() {
               if (!prev || (prev.screen === 'GAME_OVER' && state.screen !== 'GAME_OVER')) {
                 revealedPlayersRef.current.clear();
                 lastCueKeyRef.current = '';
+                prevAliveMapRef.current = {};
               }
               return state;
             });
@@ -266,7 +296,12 @@ export default function App() {
     setDramaticCue(null);
     lastCueKeyRef.current = '';
     revealedPlayersRef.current.clear();
-    setGameState(createInitialGameState(nextSettings));
+    prevAliveMapRef.current = {};
+    let initial = createInitialGameState(nextSettings);
+    if (initial.screen === 'PLAYING' && initial.phase === 'DAY') {
+      initial = applyCpuDayChats(initial);
+    }
+    setGameState(initial);
   };
 
   const handleCreateOnlineRoom = (params: {
@@ -320,10 +355,15 @@ export default function App() {
     setDramaticCue(null);
     lastCueKeyRef.current = '';
     revealedPlayersRef.current.clear();
+    prevAliveMapRef.current = {};
     if (gameState?.settings.mode === 'online') {
       sendWs({ type: 'room:rematch' });
     } else {
-      setGameState(createInitialGameState(settings));
+      let initial = createInitialGameState(settings);
+      if (initial.screen === 'PLAYING' && initial.phase === 'DAY') {
+        initial = applyCpuDayChats(initial);
+      }
+      setGameState(initial);
     }
   };
 
@@ -331,6 +371,7 @@ export default function App() {
     sound.playClick();
     setDramaticCue(null);
     revealedPlayersRef.current.clear();
+    prevAliveMapRef.current = {};
     if (gameState?.settings.mode === 'online' || onlineLobby) {
       handleLeaveOnline();
       return;
@@ -392,6 +433,7 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [gameState, dramaticCue]);
 
+  // Auto-advance simultaneous turns in local spectator mode when no alive human remains
   useEffect(() => {
     if (
       !gameState ||
@@ -402,24 +444,17 @@ export default function App() {
     ) {
       return;
     }
-    const activeId = gameState.turnOrder[gameState.activeTurnIndex];
-    const activePlayer = gameState.players.find((p) => p.id === activeId);
-    if (!activePlayer || activePlayer.isHuman || !activePlayer.alive) return;
+    const aliveHumans = gameState.players.filter((p) => p.isHuman && p.alive);
+    if (aliveHumans.length > 0) return;
 
     const timer = window.setTimeout(() => {
       setGameState((prev) => {
         if (!prev || prev.screen !== 'PLAYING' || prev.winner) return prev;
-        const currId = prev.turnOrder[prev.activeTurnIndex];
-        const curr = prev.players.find((p) => p.id === currId);
-        if (!curr || curr.isHuman) return prev;
-
-        const afterCpu = runCpuTurn(prev);
-        if (afterCpu.winner) {
-          return afterCpu;
-        }
-        return advanceTurn(afterCpu);
+        const stillHumans = prev.players.filter((p) => p.isHuman && p.alive);
+        if (stillHumans.length > 0) return prev;
+        return runCpuOnlySimultaneousTurn(prev);
       });
-    }, 620);
+    }, 950);
 
     return () => window.clearTimeout(timer);
   }, [gameState, dramaticCue]);
@@ -430,14 +465,7 @@ export default function App() {
       let curr = prev;
       let safety = 0;
       while (!curr.winner && safety < 200) {
-        const activeId = curr.turnOrder[curr.activeTurnIndex];
-        const activePlayer = curr.players.find((p) => p.id === activeId);
-        if (activePlayer && !activePlayer.isHuman && activePlayer.alive) {
-          curr = runCpuTurn(curr);
-        }
-        if (!curr.winner) {
-          curr = advanceTurn(curr);
-        }
+        curr = runCpuOnlySimultaneousTurn(curr);
         safety += 1;
       }
       return curr;
@@ -546,7 +574,14 @@ export default function App() {
           players={gameState.players}
           onConfirmGift={(gId, tId) => {
             sound.playCoin();
-            setGameState((prev) => (prev ? applyGoodPersonGift(prev, gId, tId) : prev));
+            setGameState((prev) => {
+              if (!prev) return prev;
+              let next = applyGoodPersonGift(prev, gId, tId);
+              if (next.screen === 'PLAYING' && next.phase === 'DAY') {
+                next = applyCpuDayChats(next);
+              }
+              return next;
+            });
           }}
         />
       );
@@ -585,14 +620,26 @@ export default function App() {
           if (isOnline) {
             sendWs({ type: 'game:action', action: { kind: 'workPick', cardIndex } });
           } else {
-            setGameState((prev) => (prev ? performWork(prev, playerId, amount) : prev));
+            setGameState((prev) =>
+              prev
+                ? queuePlayerAction(prev, playerId, {
+                    kind: 'workPick',
+                    cardIndex,
+                    amount,
+                  })
+                : prev
+            );
           }
         }}
         onBuyItem={(playerId: string, itemId: ItemId) => {
           if (isOnline) {
             sendWs({ type: 'game:action', action: { kind: 'buyItem', itemId } });
           } else {
-            setGameState((prev) => (prev ? performBuyItem(prev, playerId, itemId) : prev));
+            setGameState((prev) =>
+              prev
+                ? queuePlayerAction(prev, playerId, { kind: 'buyItem', itemId })
+                : prev
+            );
           }
         }}
         onInformant={(playerId, infType, targetId) => {
@@ -603,7 +650,13 @@ export default function App() {
             });
           } else {
             setGameState((prev) =>
-              prev ? performInformant(prev, playerId, infType, targetId) : prev
+              prev
+                ? queuePlayerAction(prev, playerId, {
+                    kind: 'informant',
+                    infType,
+                    targetId,
+                  })
+                : prev
             );
           }
         }}
@@ -615,7 +668,13 @@ export default function App() {
             });
           } else {
             setGameState((prev) =>
-              prev ? performUseItem(prev, playerId, itemUid, targetId) : prev
+              prev
+                ? queuePlayerAction(prev, playerId, {
+                    kind: 'useItem',
+                    itemUid,
+                    targetId,
+                  })
+                : prev
             );
           }
         }}
@@ -627,8 +686,28 @@ export default function App() {
             });
           } else {
             setGameState((prev) =>
-              prev ? performTransferItem(prev, fromId, itemUid, toId) : prev
+              prev
+                ? queuePlayerAction(prev, fromId, {
+                    kind: 'transferItem',
+                    itemUid,
+                    targetId: toId,
+                  })
+                : prev
             );
+          }
+        }}
+        onCancelAction={(playerId) => {
+          if (isOnline) {
+            sendWs({ type: 'game:action', action: { kind: 'cancelAction' } });
+          } else {
+            setGameState((prev) => (prev ? clearPlayerAction(prev, playerId) : prev));
+          }
+        }}
+        onEndSelection={(playerId) => {
+          if (isOnline) {
+            sendWs({ type: 'game:action', action: { kind: 'endSelection' } });
+          } else {
+            setGameState((prev) => (prev ? markPlayerEndSelection(prev, playerId) : prev));
           }
         }}
         onSendChat={(playerId, text) => {
@@ -636,13 +715,6 @@ export default function App() {
             sendWs({ type: 'game:action', action: { kind: 'sendChat', text } });
           } else {
             setGameState((prev) => (prev ? addChatMessage(prev, playerId, text) : prev));
-          }
-        }}
-        onNextTurn={() => {
-          if (isOnline) {
-            sendWs({ type: 'game:action', action: { kind: 'nextTurn' } });
-          } else {
-            setGameState((prev) => (prev ? advanceTurn(prev) : prev));
           }
         }}
         onFastForwardEnd={handleFastForwardEnd}

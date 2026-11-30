@@ -76,7 +76,7 @@ export const FACTION_VICTORY_THEMES: Record<WinnerFaction, FactionVictoryTheme> 
   },
   fallen_dark: {
     faction: 'fallen_dark',
-    label: '闇堕ちの成就',
+    label: '道化師（てるてる）の単独勝利',
     pageBgClass: 'bg-[#24131f]',
     ambientGradientClass:
       'bg-[radial-gradient(ellipse_at_top,rgba(232,121,249,0.25),transparent_56%),radial-gradient(ellipse_at_bottom,rgba(225,29,72,0.16),transparent_55%)]',

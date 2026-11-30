@@ -81,6 +81,12 @@ class SoundManager {
     this.playTone(783.99, 0.15, 'triangle', 0.08, 0.22);
     this.playTone(1046.5, 0.4, 'triangle', 0.09, 0.34);
   }
+
+  playDeath() {
+    this.playTone(392.0, 0.2, 'sawtooth', 0.07, 0, 349.23);
+    this.playTone(311.13, 0.22, 'sawtooth', 0.07, 0.16, 277.18);
+    this.playTone(220.0, 0.45, 'triangle', 0.09, 0.34, 146.83);
+  }
 }
 
 export const sound = new SoundManager();

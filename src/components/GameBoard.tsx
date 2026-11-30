@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
+  CheckCircle2,
   Coins,
   Crosshair,
   Eye,
@@ -9,10 +10,13 @@ import {
   Gift,
   HeartPulse,
   Home,
+  Hourglass,
   MessageSquare,
   Moon,
+  RotateCcw,
   Search,
   Send,
+  Shield,
   ShoppingBag,
   Skull,
   Sparkles,
@@ -34,6 +38,7 @@ import {
 import {
   canBuyItem,
   canUseItem,
+  describeQueuedAction,
   getInformantCost,
   getPhaseLabel,
   getShuffledWorkCards,
@@ -42,7 +47,8 @@ import {
 import { VoiceChatControls } from '../hooks/useVoiceChat';
 import { VoiceChatBar } from './VoiceChatBar';
 import { DayCountdownTimer } from './DayCountdownTimer';
-import { LogModal, RosterModal } from './GameModals';
+import { LogModal, RolesModal, RosterModal } from './GameModals';
+import { ConfirmModal } from './ConfirmModal';
 import { RoleArtwork, SCENE_BACKDROPS, SceneBackdrop, TraitArtwork } from './PixelArtwork';
 import { sound } from '../utils/sound';
 
@@ -62,13 +68,22 @@ interface GameBoardProps {
   ) => void;
   onUseItem: (playerId: string, itemUid: string, targetId?: string) => void;
   onTransferItem: (fromId: string, itemUid: string, toId: string) => void;
+  onCancelAction: (playerId: string) => void;
+  onEndSelection: (playerId: string) => void;
   onSendChat: (playerId: string, text: string) => void;
-  onNextTurn: () => void;
   onFastForwardEnd: () => void;
 }
 
 type NightTab = 'work' | 'shop' | 'informant' | 'use';
 type DayTab = 'use' | 'transfer';
+
+interface PendingConfirmState {
+  title: string;
+  description: string;
+  confirmLabel?: string;
+  danger?: boolean;
+  onConfirm: () => void;
+}
 
 export const GameBoard: React.FC<GameBoardProps> = ({
   state,
@@ -82,8 +97,9 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   onInformant,
   onUseItem,
   onTransferItem,
+  onCancelAction,
+  onEndSelection,
   onSendChat,
-  onNextTurn,
   onFastForwardEnd,
 }) => {
   const activeId = state.turnOrder[state.activeTurnIndex];
@@ -96,32 +112,43 @@ export const GameBoard: React.FC<GameBoardProps> = ({
         ? state.players[0]
         : activePlayer;
 
-  const isHumanTurn =
-    state.settings.mode === 'online'
-      ? activePlayer.id === perspectivePlayer.id && activePlayer.alive
-      : activePlayer.isHuman && activePlayer.alive;
+  const isSoloSpectating = state.settings.mode === 'solo' && !state.players[0].alive;
+  const isOnlineSpectating = state.settings.mode === 'online' && !perspectivePlayer.alive;
 
-  const isSoloSpectating =
-    state.settings.mode === 'solo' && !state.players[0].alive;
+  const canControlPerspective =
+    perspectivePlayer.alive &&
+    perspectivePlayer.isHuman &&
+    (state.settings.mode !== 'pass_and_play' || activePlayer.id === perspectivePlayer.id);
+
+  const hasEndedSelection = state.readyPlayerIds.includes(perspectivePlayer.id);
+  const queuedAction = state.pendingActions?.[perspectivePlayer.id];
+  const hasQueuedAction = Boolean(queuedAction && queuedAction.kind !== 'none');
+  const queuedLabel =
+    hasQueuedAction && queuedAction
+      ? describeQueuedAction(state, perspectivePlayer.id, queuedAction)
+      : null;
 
   const [nightTab, setNightTab] = useState<NightTab>('work');
   const [dayTab, setDayTab] = useState<DayTab>('use');
   const [rosterOpen, setRosterOpen] = useState(false);
+  const [rolesOpen, setRolesOpen] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
   const [lastSeenLogCount, setLastSeenLogCount] = useState<number>(state.logs.length);
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmState | null>(null);
 
   // Interactive Roster Note Dropdowns (freely editable by anyone at any time)
   const [rosterNotes, setRosterNotes] = useState<
     Record<string, { role: string; item: string }>
   >({});
 
-  const turnKey = `${state.cycle}-${state.phase}-${state.nightTurn}-${activePlayer.id}`;
+  const turnKey = `${state.cycle}-${state.phase}-${state.nightTurn}-${perspectivePlayer.id}`;
   const workCards = useMemo(
-    () => getShuffledWorkCards(activePlayer.role, activePlayer.trait),
+    () => getShuffledWorkCards(perspectivePlayer.role, perspectivePlayer.trait),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [turnKey]
   );
-  const [pickedCardIdx, setPickedCardIdx] = useState<number | null>(null);
+  const pickedCardIdx =
+    queuedAction?.kind === 'workPick' ? queuedAction.cardIndex : null;
 
   const isAddict = perspectivePlayer.role === 'adventurer' && perspectivePlayer.trait === 'addict';
   const isElder = perspectivePlayer.role === 'adventurer' && perspectivePlayer.trait === 'elder';
@@ -134,6 +161,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   const livingOthers = state.players.filter((p) => p.alive && p.id !== perspectivePlayer.id);
   const livingAll = state.players.filter((p) => p.alive);
   const deadOthers = state.players.filter((p) => !p.alive && p.id !== perspectivePlayer.id);
+  const readyCount = livingAll.filter((p) => state.readyPlayerIds.includes(p.id)).length;
 
   const [informantMode, setInformantMode] = useState<'investigate' | 'bag_check' | 'grave_rob'>(
     'investigate'
@@ -147,7 +175,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   const [quickTargetId, setQuickTargetId] = useState<string>(livingOthers[0]?.id ?? '');
 
   useEffect(() => {
-    setPickedCardIdx(null);
+    setPendingConfirm(null);
     setSelectedItemUid(perspectivePlayer.inventory[0]?.uid ?? '');
     setItemTargetId(livingOthers[0]?.id ?? '');
     setTransferTargetId(livingOthers[0]?.id ?? '');
@@ -163,7 +191,9 @@ export const GameBoard: React.FC<GameBoardProps> = ({
 
   useEffect(() => {
     setRosterOpen(false);
+    setRolesOpen(false);
     setLogOpen(false);
+    setPendingConfirm(null);
   }, [perspectivePlayer.id]);
 
   useEffect(() => {
@@ -197,10 +227,143 @@ export const GameBoard: React.FC<GameBoardProps> = ({
       : [];
 
   const handleCardPick = (idx: number) => {
-    if (pickedCardIdx !== null || state.actionUsedThisTurn) return;
-    setPickedCardIdx(idx);
-    sound.playCardFlip();
-    onWorkPick(perspectivePlayer.id, workCards[idx], idx);
+    if (hasEndedSelection || hasQueuedAction) return;
+    setPendingConfirm({
+      title: '仕事カードの選択確認',
+      description: `「カード ${idx + 1}」をこのターンの行動として予約しますか？（報酬は全員の選択終了後に確定します）`,
+      confirmLabel: '予約する',
+      onConfirm: () => {
+        setPendingConfirm(null);
+        sound.playCardFlip();
+        onWorkPick(perspectivePlayer.id, workCards[idx], idx);
+      },
+    });
+  };
+
+  const handleBuyClick = (itemId: ItemId) => {
+    if (hasEndedSelection || hasQueuedAction) return;
+    const item = ITEM_CATALOG[itemId];
+    setPendingConfirm({
+      title: '夜店での購入確認',
+      description: `「${item.name}」（${item.price}ドル）を購入する行動を予約しますか？`,
+      confirmLabel: '購入を予約',
+      onConfirm: () => {
+        setPendingConfirm(null);
+        sound.playCoin();
+        onBuyItem(perspectivePlayer.id, item.id);
+      },
+    });
+  };
+
+  const handleInformantClick = () => {
+    if (hasEndedSelection || hasQueuedAction || !informantTargetId) return;
+    const targetName =
+      state.players.find((p) => p.id === informantTargetId)?.name ?? '選択対象';
+    const cost = getInformantCost(
+      perspectivePlayer,
+      informantMode,
+      state.phase,
+      state.nightTurn
+    );
+    const modeLabel =
+      informantMode === 'investigate'
+        ? '情報収集'
+        : informantMode === 'bag_check'
+          ? '荷物調査'
+          : '墓荒らし';
+    setPendingConfirm({
+      title: '情報屋への依頼確認',
+      description: `${targetName} さんへの「${modeLabel}」（${
+        cost === 0 ? '無料・0ドル' : `${cost}ドル`
+      }）を予約しますか？`,
+      confirmLabel: '依頼を予約',
+      onConfirm: () => {
+        setPendingConfirm(null);
+        sound.playClick();
+        onInformant(perspectivePlayer.id, informantMode, informantTargetId);
+      },
+    });
+  };
+
+  const handleUseItemClick = (uid: string, target?: string) => {
+    if (hasEndedSelection || hasQueuedAction) return;
+    const item = perspectivePlayer.inventory.find((it) => it.uid === uid);
+    if (!item) return;
+    const meta = ITEM_CATALOG[item.id];
+    const targetName = target
+      ? state.players.find((p) => p.id === target)?.name ?? '選択対象'
+      : null;
+    const isAttack =
+      item.id === 'hand_axe' || item.id === 'light_bow' || item.id === 'holy_cross';
+    setPendingConfirm({
+      title: 'アイテム使用の確認',
+      description: targetName
+        ? `${targetName} さんに「${meta.name}」を使用する行動を予約しますか？`
+        : `「${meta.name}」を使用する行動を予約しますか？`,
+      confirmLabel: '使用を予約',
+      danger: isAttack,
+      onConfirm: () => {
+        setPendingConfirm(null);
+        if (isAttack) {
+          sound.playAttack();
+        } else if (item.id === 'super_potion') {
+          sound.playHeal();
+        } else {
+          sound.playClick();
+        }
+        onUseItem(perspectivePlayer.id, uid, target);
+      },
+    });
+  };
+
+  const handleTransferClick = () => {
+    if (hasEndedSelection || hasQueuedAction || !selectedItemUid || !transferTargetId) return;
+    const item = perspectivePlayer.inventory.find((it) => it.uid === selectedItemUid);
+    if (!item) return;
+    const itemName = ITEM_CATALOG[item.id].name;
+    const targetName =
+      state.players.find((p) => p.id === transferTargetId)?.name ?? '選択対象';
+    setPendingConfirm({
+      title: 'アイテム譲渡の確認',
+      description: `${targetName} さんに「${itemName}」を譲渡する行動を予約しますか？`,
+      confirmLabel: '譲渡を予約',
+      onConfirm: () => {
+        setPendingConfirm(null);
+        sound.playClick();
+        onTransferItem(perspectivePlayer.id, selectedItemUid, transferTargetId);
+      },
+    });
+  };
+
+  const handleCancelReservation = () => {
+    if (hasEndedSelection || !hasQueuedAction) return;
+    setPendingConfirm({
+      title: '予約の取り消し確認',
+      description: `現在予約中の「${queuedLabel}」を取り消しますか？`,
+      confirmLabel: '取り消す',
+      danger: true,
+      onConfirm: () => {
+        setPendingConfirm(null);
+        sound.playClick();
+        onCancelAction(perspectivePlayer.id);
+      },
+    });
+  };
+
+  const handleEndSelectionClick = () => {
+    if (hasEndedSelection) return;
+    setPendingConfirm({
+      title: '選択終了の確認',
+      description: hasQueuedAction
+        ? `「${queuedLabel}」を予約して選択終了します。よろしいですか？（確定後は変更できません）`
+        : 'このターンは行動せず（パス）で選択終了します。よろしいですか？',
+      confirmLabel: '選択終了する',
+      onConfirm: () => {
+        setPendingConfirm(null);
+        sound.playPhaseShift();
+        onEndSelection(perspectivePlayer.id);
+      },
+    });
   };
 
   const handleSendChatSubmit = (e: React.FormEvent) => {
@@ -232,7 +395,6 @@ export const GameBoard: React.FC<GameBoardProps> = ({
     });
   };
 
-  const selectedItem = perspectivePlayer.inventory.find((it) => it.uid === selectedItemUid);
   const visibleSelfTrait =
     perspectivePlayer.role === 'adventurer'
       ? getVisibleSelfTrait(perspectivePlayer.trait)
@@ -246,6 +408,13 @@ export const GameBoard: React.FC<GameBoardProps> = ({
         : nightTab === 'informant'
           ? { src: SCENE_BACKDROPS.informant, alt: '路地裏の情報屋の書斎' }
           : { src: SCENE_BACKDROPS.alley, alt: '霧に包まれた夜の石畳の路地' };
+
+  const canSendDayChat =
+    state.phase === 'DAY' &&
+    perspectivePlayer.alive &&
+    !isSoloSpectating &&
+    !isOnlineSpectating &&
+    (state.settings.mode !== 'pass_and_play' || canControlPerspective);
 
   return (
     <div
@@ -287,8 +456,11 @@ export const GameBoard: React.FC<GameBoardProps> = ({
               </span>
             </span>
             <span className="text-slate-600">·</span>
-            <span className="text-slate-300 whitespace-nowrap shrink-0">
-              手番: <strong className="text-amber-200">{activePlayer.name}</strong>
+            <span className="text-slate-300 whitespace-nowrap shrink-0 font-mono-num">
+              選択済 <strong className="text-amber-200">{readyCount}/{livingAll.length}</strong>人
+              {state.settings.mode === 'pass_and_play' && (
+                <span className="text-slate-300 ml-2">· 入力中: {activePlayer.name}</span>
+              )}
             </span>
             {state.globalSmokeTurns > 0 && (
               <>
@@ -330,22 +502,39 @@ export const GameBoard: React.FC<GameBoardProps> = ({
 
       {/* Compact 2-Column Arena */}
       <main className="relative z-10 max-w-5xl mx-auto px-4 py-3 space-y-3">
-        {/* Single-button toggles for Roster & Log/Meeting */}
-        <div className="grid grid-cols-2 gap-2.5">
+        {/* Single-button toggles for Roster, Roles & Log/Meeting */}
+        <div className="grid grid-cols-3 gap-2 sm:gap-2.5">
           <button
             type="button"
             onClick={() => {
               sound.playClick();
               setRosterOpen(true);
             }}
-            className="min-h-11 px-4 py-2 bg-[#2a201a] hover:bg-[#352922] border border-white/10 hover:border-amber-400/40 rounded-xl flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer"
+            className="min-h-11 px-3 sm:px-4 py-2 bg-[#2a201a] hover:bg-[#352922] border border-white/10 hover:border-amber-400/40 rounded-xl flex items-center justify-between gap-1.5 text-xs transition-colors cursor-pointer"
           >
-            <span className="inline-flex items-center gap-2 font-semibold text-white whitespace-nowrap">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-white whitespace-nowrap">
               <Users className="w-4 h-4 text-amber-300 shrink-0" />
               <span>参加者一覧</span>
             </span>
             <span className="font-mono-num text-slate-300 whitespace-nowrap">
-              生存 {livingAll.length}/{state.players.length}
+              {livingAll.length}/{state.players.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              sound.playClick();
+              setRolesOpen(true);
+            }}
+            className="min-h-11 px-3 sm:px-4 py-2 bg-[#2a201a] hover:bg-[#352922] border border-white/10 hover:border-amber-400/40 rounded-xl flex items-center justify-between gap-1.5 text-xs transition-colors cursor-pointer"
+          >
+            <span className="inline-flex items-center gap-1.5 font-semibold text-white whitespace-nowrap">
+              <Shield className="w-4 h-4 text-amber-300 shrink-0" />
+              <span>役職</span>
+            </span>
+            <span className="font-mono-num text-slate-300 whitespace-nowrap">
+              計{state.players.length}人
             </span>
           </button>
 
@@ -355,20 +544,20 @@ export const GameBoard: React.FC<GameBoardProps> = ({
               sound.playClick();
               setLogOpen(true);
             }}
-            className={`min-h-11 px-4 py-2 bg-[#2a201a] hover:bg-[#352922] border rounded-xl flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer ${
+            className={`min-h-11 px-3 sm:px-4 py-2 bg-[#2a201a] hover:bg-[#352922] border rounded-xl flex items-center justify-between gap-1.5 text-xs transition-colors cursor-pointer ${
               unreadLogs > 0
                 ? 'border-amber-400/50'
                 : 'border-white/10 hover:border-amber-400/40'
             }`}
           >
-            <span className="inline-flex items-center gap-2 font-semibold text-white whitespace-nowrap">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-white whitespace-nowrap">
               <MessageSquare className="w-4 h-4 text-amber-300 shrink-0" />
               <span>ログ・会議</span>
             </span>
             <span className="font-mono-num whitespace-nowrap">
               {unreadLogs > 0 ? (
                 <span className="text-amber-300 font-semibold">
-                  新着 +{unreadLogs}
+                  +{unreadLogs}
                 </span>
               ) : (
                 <span className="text-slate-300">{state.logs.length}件</span>
@@ -405,673 +594,671 @@ export const GameBoard: React.FC<GameBoardProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
           {/* LEFT (5 cols): Identity, Inventory & Private Intel */}
           <section className="lg:col-span-5 space-y-3">
-          {/* Compact Identity & Inventory Card */}
-          <div
-            className={`rounded-xl p-3.5 space-y-2.5 border ${
-              isAddict
-                ? 'bg-gradient-to-br from-[#38182e] via-[#2b1a23] to-[#2a201a] border-fuchsia-400/55'
-                : 'bg-[#2a201a] border-white/10'
-            }`}
-          >
-            <div className="flex items-center gap-3">
-              <div className="flex items-end gap-1.5 shrink-0">
-                <RoleArtwork
-                  role={perspectivePlayer.role}
-                  sizeClass="w-13 h-13"
-                  className={isAddict ? 'border-fuchsia-400/70' : ''}
-                />
-                {visibleSelfTrait && (
-                  <TraitArtwork trait={visibleSelfTrait} sizeClass="w-9 h-9" />
-                )}
-              </div>
-
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="font-display text-base font-bold text-white truncate flex items-center gap-1.5">
-                    <span>{ROLE_LABELS[perspectivePlayer.role]}</span>
-                    {visibleSelfTrait && (
-                      <span
-                        className={`text-xs font-sans font-semibold inline-flex items-center gap-1 ${
-                          isAddict ? 'text-fuchsia-300' : 'text-sky-300 font-medium'
-                        }`}
-                      >
-                        {isAddict && <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" />}
-                        <span>（{TRAIT_LABELS[visibleSelfTrait]}）</span>
-                      </span>
-                    )}
-                  </div>
-                  <div className="font-mono-num text-base font-bold text-amber-300 shrink-0">
-                    {perspectivePlayer.money} ドル
-                  </div>
-                </div>
-                <div className="text-xs text-slate-400 flex items-center gap-2 flex-wrap">
-                  <span>{perspectivePlayer.name}</span>
-                  {perspectivePlayer.wounded && perspectivePlayer.alive && (
-                    <>
-                      <span>·</span>
-                      <span className="text-red-400 font-medium">光の矢の傷あり</span>
-                    </>
-                  )}
-                  {fellowWolves.length > 0 && (
-                    <>
-                      <span>·</span>
-                      <span className="text-red-400">
-                        仲間: {fellowWolves.map((w) => w.name).join('・')}
-                      </span>
-                    </>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {isAddict && (
-              <div className="px-2.5 py-1.5 rounded-lg bg-fuchsia-950/55 border border-fuchsia-400/40 text-[11px] text-fuchsia-100 flex items-center gap-1.5">
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                <span>
-                  中毒者状態：光の弓矢は購入不可 · 仕事はすべて3ドル · 3日目昼に老人へ変化
-                </span>
-              </div>
-            )}
-
+            {/* Compact Identity & Inventory Card */}
             <div
-              className={`pt-2 border-t flex items-center justify-between gap-2 flex-wrap text-xs ${
-                isAddict ? 'border-fuchsia-400/25' : 'border-white/10'
+              className={`rounded-xl p-3.5 space-y-2.5 border ${
+                isAddict
+                  ? 'bg-gradient-to-br from-[#38182e] via-[#2b1a23] to-[#2a201a] border-fuchsia-400/55'
+                  : 'bg-[#2a201a] border-white/10'
               }`}
             >
-              <span
-                className={`inline-flex items-center gap-1 ${
-                  isAddict ? 'text-fuchsia-200 font-medium' : 'text-slate-400'
+              <div className="flex items-center gap-3">
+                <div className="flex items-end gap-1.5 shrink-0">
+                  <RoleArtwork
+                    role={perspectivePlayer.role}
+                    sizeClass="w-13 h-13"
+                    className={isAddict ? 'border-fuchsia-400/70' : ''}
+                  />
+                  {visibleSelfTrait && (
+                    <TraitArtwork trait={visibleSelfTrait} sizeClass="w-9 h-9" />
+                  )}
+                </div>
+
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="font-display text-base font-bold text-white truncate flex items-center gap-1.5">
+                      <span>{ROLE_LABELS[perspectivePlayer.role]}</span>
+                      {visibleSelfTrait && (
+                        <span
+                          className={`text-xs font-sans font-semibold inline-flex items-center gap-1 ${
+                            isAddict ? 'text-fuchsia-300' : 'text-sky-300 font-medium'
+                          }`}
+                        >
+                          {isAddict && <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" />}
+                          <span>（{TRAIT_LABELS[visibleSelfTrait]}）</span>
+                        </span>
+                      )}
+                    </div>
+                    <div className="font-mono-num text-base font-bold text-amber-300 shrink-0">
+                      {perspectivePlayer.money} ドル
+                    </div>
+                  </div>
+                  <div className="text-xs text-slate-400 flex items-center gap-2 flex-wrap">
+                    <span>{perspectivePlayer.name}</span>
+                    {!perspectivePlayer.alive && (
+                      <>
+                        <span>·</span>
+                        <span className="text-red-400 font-semibold">死亡</span>
+                      </>
+                    )}
+                    {perspectivePlayer.wounded && perspectivePlayer.alive && (
+                      <>
+                        <span>·</span>
+                        <span className="text-red-400 font-medium">光の矢の傷あり</span>
+                      </>
+                    )}
+                    {fellowWolves.length > 0 && (
+                      <>
+                        <span>·</span>
+                        <span className="text-red-400">
+                          仲間: {fellowWolves.map((w) => w.name).join('・')}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {isAddict && (
+                <div className="px-2.5 py-1.5 rounded-lg bg-fuchsia-950/55 border border-fuchsia-400/40 text-[11px] text-fuchsia-100 flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <span>
+                    中毒者状態：光の弓矢は購入不可 · 仕事はすべて3ドル · 3日目昼に老人へ変化
+                  </span>
+                </div>
+              )}
+
+              <div
+                className={`pt-2 border-t flex items-center justify-between gap-2 flex-wrap text-xs ${
+                  isAddict ? 'border-fuchsia-400/25' : 'border-white/10'
                 }`}
               >
-                {isAddict && <AlertTriangle className="w-3.5 h-3.5 text-amber-300" />}
-                <span>所持品:</span>
-              </span>
-              {perspectivePlayer.inventory.length === 0 ? (
-                <span className={isAddict ? 'text-fuchsia-200/70' : 'text-slate-500'}>なし</span>
-              ) : (
-                <div className="flex flex-wrap gap-1.5">
-                  {perspectivePlayer.inventory.map((it) => (
-                    <span
-                      key={it.uid}
-                      className={`px-2 py-0.5 rounded bg-[#19130f] border text-slate-200 ${
-                        isAddict ? 'border-fuchsia-400/40' : 'border-white/10'
-                      }`}
-                    >
-                      {ITEM_CATALOG[it.id].name}
-                      {it.id === 'light_bow' && (
-                        <span className="font-mono-num text-amber-300 ml-1">残{it.uses ?? 2}</span>
-                      )}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Compact Private Intel Card */}
-          <div className="bg-[#2a201a] border border-white/10 rounded-xl overflow-hidden">
-            <div className="px-3.5 py-2 border-b border-white/10 flex items-center justify-between">
-              <h2 className="font-display text-sm font-bold text-white">極秘メモ</h2>
-              <Eye className="w-3.5 h-3.5 text-sky-300" />
-            </div>
-            <div className="p-2.5 space-y-1.5 max-h-32 overflow-y-auto text-xs">
-              {perspectivePlayer.pendingIntel.map((pending) => (
-                <div
-                  key={pending.id}
-                  className="px-2.5 py-1.5 rounded bg-sky-500/10 border border-sky-400/20 text-sky-200"
+                <span
+                  className={`inline-flex items-center gap-1 ${
+                    isAddict ? 'text-fuchsia-200 font-medium' : 'text-slate-400'
+                  }`}
                 >
-                  調査中：{pending.targetName}（{pending.deliverOnCycle}日目 夜
-                  {pending.deliverOnNightTurn}/3）
-                </div>
-              ))}
-              {perspectivePlayer.privateNotices.length === 0 &&
-              perspectivePlayer.pendingIntel.length === 0 ? (
-                <p className="text-slate-500 px-1">まだ通知はありません</p>
-              ) : (
-                [...perspectivePlayer.privateNotices].reverse().map((notice, i) => (
-                  <div
-                    key={i}
-                    className="px-2.5 py-1.5 rounded bg-[#19130f] border border-white/10 text-slate-200"
-                  >
-                    {notice}
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </section>
-
-        {/* RIGHT (7 cols): Action Console */}
-        <section className="lg:col-span-7">
-
-          {/* Action Console */}
-          {isSoloSpectating ? (
-            <div className="bg-[#2a201a] border border-white/10 rounded-xl p-5 text-center space-y-3">
-              <Skull className="w-7 h-7 text-red-400 mx-auto" />
-              <div className="font-display text-base font-bold text-white">
-                観戦モード（あなたは討伐されました）
-              </div>
-              <button
-                type="button"
-                onClick={onFastForwardEnd}
-                className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <FastForward className="w-4 h-4" />
-                <span>決着までスキップ</span>
-              </button>
-            </div>
-          ) : !isHumanTurn ? (
-            <div className="bg-[#2a201a] border border-white/10 rounded-xl p-6 text-center space-y-1.5">
-              <div className="text-xs text-amber-300 font-mono-num">
-                {state.cycle}日目 · {phaseLabel}
-              </div>
-              <div className="font-display text-base font-bold text-white">
-                {activePlayer.name} が行動中...
-              </div>
-            </div>
-          ) : state.phase === 'NIGHT' ? (
-            <div className="relative overflow-hidden bg-[#2a201a] border-2 border-amber-200/20 pixel-frame rounded-xl p-4">
-              <SceneBackdrop
-                src={nightBackdrop.src}
-                alt={nightBackdrop.alt}
-                opacityClass="opacity-60"
-                scrimClass="bg-gradient-to-b from-[#261c15]/42 via-[#211813]/58 to-[#1b1410]/78"
-              />
-              <div className="relative z-10 space-y-3.5">
-              {isElderNight2Or3 ? (
-                <div className="p-4 rounded-lg bg-[#19130f]/85 border border-white/10 text-center space-y-1.5">
-                  <div className="text-sm font-semibold text-sky-300">特性「老人」</div>
-                  <p className="text-xs text-slate-300">
-                    老人は夜の2・3ターン目に行動できません（スキップのみ可能です）。
-                  </p>
-                </div>
-              ) : (
-                <>
-                  <div className="grid grid-cols-4 gap-1 p-1 bg-[#19130f]/85 rounded-lg border border-white/10">
-                    {(
-                      [
-                        { id: 'work', label: '仕事' },
-                        { id: 'shop', label: '夜店' },
-                        { id: 'informant', label: '情報屋' },
-                        { id: 'use', label: '使用' },
-                      ] as const
-                    ).map((t) => (
-                      <button
-                        key={t.id}
-                        type="button"
-                        onClick={() => setNightTab(t.id)}
-                        className={`py-1.5 text-xs font-medium rounded transition-colors cursor-pointer ${
-                          nightTab === t.id
-                            ? 'bg-amber-500 text-slate-950 font-semibold'
-                            : 'text-slate-300 hover:text-white'
+                  {isAddict && <AlertTriangle className="w-3.5 h-3.5 text-amber-300" />}
+                  <span>所持品:</span>
+                </span>
+                {perspectivePlayer.inventory.length === 0 ? (
+                  <span className={isAddict ? 'text-fuchsia-200/70' : 'text-slate-500'}>なし</span>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5">
+                    {perspectivePlayer.inventory.map((it) => (
+                      <span
+                        key={it.uid}
+                        className={`px-2 py-0.5 rounded bg-[#19130f] border text-slate-200 ${
+                          isAddict ? 'border-fuchsia-400/40' : 'border-white/10'
                         }`}
                       >
-                        {t.label}
-                      </button>
+                        {ITEM_CATALOG[it.id].name}
+                        {it.id === 'light_bow' && (
+                          <span className="font-mono-num text-amber-300 ml-1">残{it.uses ?? 2}</span>
+                        )}
+                      </span>
                     ))}
                   </div>
+                )}
+              </div>
+            </div>
 
-                  {nightTab === 'work' &&
-                    (isElder ? (
-                      <div className="p-4 rounded-lg bg-[#19130f] border border-white/10 text-center space-y-1">
-                        <div className="text-xs font-semibold text-red-400">
-                          老人は夜のターンに仕事ができません
+            {/* Compact Private Intel Card */}
+            <div className="bg-[#2a201a] border border-white/10 rounded-xl overflow-hidden">
+              <div className="px-3.5 py-2 border-b border-white/10 flex items-center justify-between">
+                <h2 className="font-display text-sm font-bold text-white">極秘メモ</h2>
+                <Eye className="w-3.5 h-3.5 text-sky-300" />
+              </div>
+              <div className="p-2.5 space-y-1.5 max-h-36 overflow-y-auto text-xs">
+                {perspectivePlayer.pendingIntel.map((pending) => (
+                  <div
+                    key={pending.id}
+                    className="px-2.5 py-1.5 rounded bg-sky-500/10 border border-sky-400/20 text-sky-200"
+                  >
+                    調査中：{pending.targetName}（{pending.deliverOnCycle}日目 夜
+                    {pending.deliverOnNightTurn}/3）
+                  </div>
+                ))}
+                {perspectivePlayer.privateNotices.length === 0 &&
+                perspectivePlayer.pendingIntel.length === 0 ? (
+                  <p className="text-slate-500 px-1">まだ通知はありません</p>
+                ) : (
+                  [...perspectivePlayer.privateNotices].reverse().map((notice, i) => (
+                    <div
+                      key={i}
+                      className="px-2.5 py-1.5 rounded bg-[#19130f] border border-white/10 text-slate-200"
+                    >
+                      {notice}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </section>
+
+          {/* RIGHT (7 cols): Action Console */}
+          <section className="lg:col-span-7">
+            {isSoloSpectating ? (
+              <div className="bg-[#2a201a] border border-red-400/30 rounded-xl p-5 text-center space-y-3">
+                <Skull className="w-7 h-7 text-red-400 mx-auto" />
+                <div className="font-display text-base font-bold text-white">
+                  観戦モード（あなたは討伐されました）
+                </div>
+                <button
+                  type="button"
+                  onClick={onFastForwardEnd}
+                  className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold rounded-lg inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <FastForward className="w-4 h-4" />
+                  <span>決着までスキップ</span>
+                </button>
+              </div>
+            ) : isOnlineSpectating ? (
+              <div className="bg-[#2a201a] border border-red-400/30 rounded-xl p-6 text-center space-y-2">
+                <Skull className="w-7 h-7 text-red-400 mx-auto" />
+                <div className="font-display text-base font-bold text-white">
+                  観戦モード（あなたは討伐されました）
+                </div>
+                <p className="text-xs text-slate-300">
+                  死亡者同士の霊界ボイスは常時利用可能です。他の生存者の行動完了と決着をお待ちください。
+                </p>
+              </div>
+            ) : !canControlPerspective ? (
+              <div className="bg-[#2a201a] border border-white/10 rounded-xl p-6 text-center space-y-1.5">
+                <div className="text-xs text-amber-300 font-mono-num">
+                  {state.cycle}日目 · {phaseLabel}
+                </div>
+                <div className="font-display text-base font-bold text-white">
+                  {activePlayer.name} の入力準備中...
+                </div>
+              </div>
+            ) : state.phase === 'NIGHT' ? (
+              <div className="relative overflow-hidden bg-[#2a201a] border-2 border-amber-200/20 pixel-frame rounded-xl p-4">
+                <SceneBackdrop
+                  src={nightBackdrop.src}
+                  alt={nightBackdrop.alt}
+                  opacityClass="opacity-60"
+                  scrimClass="bg-gradient-to-b from-[#261c15]/42 via-[#211813]/58 to-[#1b1410]/78"
+                />
+                <div className="relative z-10 space-y-3.5">
+                  {hasEndedSelection ? (
+                    <WaitingSelectionCard
+                      readyCount={readyCount}
+                      totalLiving={livingAll.length}
+                      queuedLabel={queuedLabel}
+                    />
+                  ) : (
+                    <>
+                      {hasQueuedAction && queuedLabel && (
+                        <ReservedActionBanner
+                          label={queuedLabel}
+                          onCancel={handleCancelReservation}
+                        />
+                      )}
+
+                      {isElderNight2Or3 ? (
+                        <div className="p-4 rounded-lg bg-[#19130f]/85 border border-white/10 text-center space-y-1.5">
+                          <div className="text-sm font-semibold text-sky-300">特性「老人」</div>
+                          <p className="text-xs text-slate-300">
+                            老人は夜の2・3ターン目に行動できません（「選択終了」のみ可能です）。
+                          </p>
                         </div>
-                        <p className="text-xs text-slate-400">
-                          夜1ターン目は情報屋を無料で利用できます。
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="space-y-2.5">
-                        {isAddict && (
-                          <div className="px-3 py-2 rounded-lg bg-gradient-to-r from-fuchsia-950/60 via-[#221226] to-amber-950/40 border border-fuchsia-400/50 text-xs text-fuchsia-100 flex items-center gap-2">
-                            <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
-                            <span>
-                              中毒者状態：仕事のカードはすべて <strong className="font-mono-num text-amber-300">3ドル</strong> になります（3日目の昼に老人へ変化）
-                            </span>
-                          </div>
-                        )}
-                        <div className="grid grid-cols-3 gap-2.5">
-                          {workCards.map((amount, idx) => {
-                            const revealed = pickedCardIdx !== null;
-                            const isChosen = pickedCardIdx === idx;
-                            const showValue = revealed && state.settings.mode !== 'online';
-                            return (
+                      ) : (
+                        <>
+                          <div className="grid grid-cols-4 gap-1 p-1 bg-[#19130f]/85 rounded-lg border border-white/10">
+                            {(
+                              [
+                                { id: 'work', label: '仕事' },
+                                { id: 'shop', label: '夜店' },
+                                { id: 'informant', label: '情報屋' },
+                                { id: 'use', label: '使用' },
+                              ] as const
+                            ).map((t) => (
                               <button
-                                key={idx}
+                                key={t.id}
                                 type="button"
-                                disabled={revealed || state.actionUsedThisTurn}
-                                onClick={() => handleCardPick(idx)}
-                                className={`py-6 rounded-lg border flex flex-col items-center justify-center gap-1.5 transition-transform duration-150 ${
-                                  revealed
-                                    ? isChosen
-                                      ? isAddict
-                                        ? 'bg-fuchsia-500/20 border-fuchsia-400'
-                                        : 'bg-amber-500/20 border-amber-400'
-                                      : 'bg-[#19130f] border-white/10 opacity-50'
-                                    : state.actionUsedThisTurn
-                                      ? 'bg-[#19130f] border-white/10 opacity-40'
-                                      : isAddict
-                                        ? 'bg-gradient-to-b from-fuchsia-950/45 to-[#19130f] border-fuchsia-400/55 hover:border-fuchsia-300 hover:-translate-y-0.5 cursor-pointer'
-                                        : 'bg-[#19130f] border-white/15 hover:border-amber-400/70 hover:-translate-y-0.5 cursor-pointer'
+                                onClick={() => setNightTab(t.id)}
+                                className={`py-1.5 text-xs font-medium rounded transition-colors cursor-pointer ${
+                                  nightTab === t.id
+                                    ? 'bg-amber-500 text-slate-950 font-semibold'
+                                    : 'text-slate-300 hover:text-white'
                                 }`}
                               >
-                                {showValue ? (
-                                  <>
-                                    {isAddict ? (
-                                      <AlertTriangle className="w-5 h-5 text-amber-300" />
-                                    ) : (
-                                      <Coins className="w-5 h-5 text-amber-300" />
-                                    )}
-                                    <span className="font-mono-num text-lg font-bold text-white">
-                                      {amount}ドル
+                                {t.label}
+                              </button>
+                            ))}
+                          </div>
+
+                          {nightTab === 'work' &&
+                            (isElder ? (
+                              <div className="p-4 rounded-lg bg-[#19130f] border border-white/10 text-center space-y-1">
+                                <div className="text-xs font-semibold text-red-400">
+                                  老人は夜のターンに仕事ができません
+                                </div>
+                                <p className="text-xs text-slate-400">
+                                  夜1ターン目は情報屋を無料で利用できます。
+                                </p>
+                              </div>
+                            ) : (
+                              <div className="space-y-2.5">
+                                {isAddict && (
+                                  <div className="px-3 py-2 rounded-lg bg-gradient-to-r from-fuchsia-950/60 via-[#221226] to-amber-950/40 border border-fuchsia-400/50 text-xs text-fuchsia-100 flex items-center gap-2">
+                                    <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
+                                    <span>
+                                      中毒者状態：仕事のカードはすべて <strong className="font-mono-num text-amber-300">3ドル</strong> になります（3日目の昼に老人へ変化）
                                     </span>
-                                  </>
-                                ) : (
-                                  <>
-                                    {isAddict ? (
-                                      <AlertTriangle className="w-5 h-5 text-fuchsia-300" />
-                                    ) : (
-                                      <Sparkles className="w-5 h-5 text-amber-300/75" />
-                                    )}
-                                    <span
-                                      className={`text-xs ${
-                                        isAddict ? 'text-fuchsia-200 font-medium' : 'text-slate-300'
+                                  </div>
+                                )}
+                                <div className="grid grid-cols-3 gap-2.5">
+                                  {workCards.map((_amount, idx) => {
+                                    const isChosen = pickedCardIdx === idx;
+                                    const locked = hasQueuedAction || hasEndedSelection;
+                                    return (
+                                      <button
+                                        key={idx}
+                                        type="button"
+                                        disabled={locked}
+                                        onClick={() => handleCardPick(idx)}
+                                        className={`py-6 rounded-lg border flex flex-col items-center justify-center gap-1.5 transition-transform duration-150 ${
+                                          isChosen
+                                            ? isAddict
+                                              ? 'bg-fuchsia-500/20 border-fuchsia-400'
+                                              : 'bg-amber-500/20 border-amber-400'
+                                            : locked
+                                              ? 'bg-[#19130f] border-white/10 opacity-45'
+                                              : isAddict
+                                                ? 'bg-gradient-to-b from-fuchsia-950/45 to-[#19130f] border-fuchsia-400/55 hover:border-fuchsia-300 hover:-translate-y-0.5 cursor-pointer'
+                                                : 'bg-[#19130f] border-white/15 hover:border-amber-400/70 hover:-translate-y-0.5 cursor-pointer'
+                                        }`}
+                                      >
+                                        {isAddict ? (
+                                          <AlertTriangle className="w-5 h-5 text-fuchsia-300" />
+                                        ) : isChosen ? (
+                                          <CheckCircle2 className="w-5 h-5 text-amber-300" />
+                                        ) : (
+                                          <Sparkles className="w-5 h-5 text-amber-300/75" />
+                                        )}
+                                        <span
+                                          className={`text-xs ${
+                                            isChosen
+                                              ? 'text-amber-200 font-semibold'
+                                              : isAddict
+                                                ? 'text-fuchsia-200 font-medium'
+                                                : 'text-slate-300'
+                                          }`}
+                                        >
+                                          {isChosen
+                                            ? '予約済'
+                                            : isAddict
+                                              ? `中毒 (3ドル) ${idx + 1}`
+                                              : `カード ${idx + 1}`}
+                                        </span>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            ))}
+
+                          {nightTab === 'shop' && (
+                            <div className="space-y-1.5">
+                              {Object.values(ITEM_CATALOG).map((item) => {
+                                const check = canBuyItem(perspectivePlayer, item.id);
+                                const isBlockedByTrait =
+                                  perspectivePlayer.role === 'adventurer' &&
+                                  perspectivePlayer.trait === 'addict' &&
+                                  item.id === 'light_bow';
+                                return (
+                                  <div
+                                    key={item.id}
+                                    className="px-3 py-2 rounded-lg bg-[#19130f] border border-white/10 flex items-center justify-between gap-2"
+                                  >
+                                    <div className="min-w-0">
+                                      <div className="text-xs font-semibold text-white">
+                                        {item.name}
+                                        <span className="font-mono-num text-amber-300 ml-2">
+                                          {item.price}ドル
+                                        </span>
+                                        <span className="text-slate-400 font-normal ml-2">
+                                          {item.summary}
+                                        </span>
+                                      </div>
+                                      {isBlockedByTrait && (
+                                        <div className="text-[11px] text-red-400 mt-0.5">
+                                          {check.reason}
+                                        </div>
+                                      )}
+                                    </div>
+                                    <button
+                                      type="button"
+                                      disabled={!check.ok || hasQueuedAction || hasEndedSelection}
+                                      onClick={() => handleBuyClick(item.id)}
+                                      title={check.reason}
+                                      className="px-3 py-1 text-xs font-semibold rounded bg-amber-500 hover:bg-amber-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 shrink-0 cursor-pointer"
+                                    >
+                                      購入
+                                    </button>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {nightTab === 'informant' && (
+                            <div className="space-y-2.5">
+                              <div className="grid grid-cols-3 gap-1.5">
+                                {(
+                                  [
+                                    { id: 'investigate', label: '情報収集' },
+                                    { id: 'bag_check', label: '荷物調査' },
+                                    { id: 'grave_rob', label: '墓荒らし' },
+                                  ] as const
+                                ).map((opt) => {
+                                  const optCost = getInformantCost(
+                                    perspectivePlayer,
+                                    opt.id,
+                                    state.phase,
+                                    state.nightTurn
+                                  );
+                                  return (
+                                    <button
+                                      key={opt.id}
+                                      type="button"
+                                      onClick={() => setInformantMode(opt.id)}
+                                      className={`p-2 rounded-lg border text-left text-xs cursor-pointer ${
+                                        informantMode === opt.id
+                                          ? 'bg-sky-500/15 border-sky-400 text-white'
+                                          : 'bg-[#19130f] border-white/10 text-slate-300'
                                       }`}
                                     >
-                                      {isChosen ? '選択済' : isAddict ? `中毒 (3ドル) ${idx + 1}` : `カード ${idx + 1}`}
-                                    </span>
-                                  </>
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    ))}
-
-                  {nightTab === 'shop' && (
-                    <div className="space-y-1.5">
-                      {Object.values(ITEM_CATALOG).map((item) => {
-                        const check = canBuyItem(perspectivePlayer, item.id);
-                        const isBlockedByTrait =
-                          perspectivePlayer.role === 'adventurer' &&
-                          perspectivePlayer.trait === 'addict' &&
-                          item.id === 'light_bow';
-                        return (
-                          <div
-                            key={item.id}
-                            className="px-3 py-2 rounded-lg bg-[#19130f] border border-white/10 flex items-center justify-between gap-2"
-                          >
-                            <div className="min-w-0">
-                              <div className="text-xs font-semibold text-white">
-                                {item.name}
-                                <span className="font-mono-num text-amber-300 ml-2">
-                                  {item.price}ドル
-                                </span>
-                                <span className="text-slate-400 font-normal ml-2">
-                                  {item.summary}
-                                </span>
+                                      <div className="font-semibold">{opt.label}</div>
+                                      <div className="font-mono-num text-amber-300">
+                                        {optCost === 0 ? '0ドル（無料）' : `${optCost}ドル`}
+                                      </div>
+                                    </button>
+                                  );
+                                })}
                               </div>
-                              {isBlockedByTrait && (
-                                <div className="text-[11px] text-red-400 mt-0.5">
-                                  {check.reason}
+
+                              {informantMode === 'grave_rob' && deadOthers.length === 0 ? (
+                                <div className="p-3 rounded-lg bg-[#19130f] border border-white/10 text-xs text-slate-400 text-center">
+                                  まだ死亡者がいません
+                                </div>
+                              ) : (
+                                <div className="space-y-2">
+                                  <div className="grid grid-cols-3 gap-1.5">
+                                    {(informantMode === 'grave_rob' ? deadOthers : livingOthers).map(
+                                      (p) => (
+                                        <button
+                                          key={p.id}
+                                          type="button"
+                                          onClick={() => setInformantTargetId(p.id)}
+                                          className={`px-2.5 py-1.5 rounded border text-xs truncate cursor-pointer ${
+                                            informantTargetId === p.id
+                                              ? 'bg-sky-500/15 border-sky-400 text-sky-200'
+                                              : 'bg-[#19130f] border-white/10 text-slate-300'
+                                          }`}
+                                        >
+                                          {p.name}
+                                        </button>
+                                      )
+                                    )}
+                                  </div>
+                                  {(() => {
+                                    const cost = getInformantCost(
+                                      perspectivePlayer,
+                                      informantMode,
+                                      state.phase,
+                                      state.nightTurn
+                                    );
+                                    const canPay =
+                                      perspectivePlayer.money >= cost && Boolean(informantTargetId);
+                                    return (
+                                      <button
+                                        type="button"
+                                        disabled={!canPay || hasQueuedAction || hasEndedSelection}
+                                        onClick={handleInformantClick}
+                                        className="w-full py-2 bg-sky-500 hover:bg-sky-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-semibold text-xs rounded-lg inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                                      >
+                                        <Search className="w-3.5 h-3.5" />
+                                        <span>
+                                          {cost === 0
+                                            ? '無料（0ドル）で依頼する'
+                                            : `${cost}ドルで依頼する`}
+                                        </span>
+                                      </button>
+                                    );
+                                  })()}
                                 </div>
                               )}
                             </div>
-                            <button
-                              type="button"
-                              disabled={!check.ok || state.actionUsedThisTurn}
-                              onClick={() => {
-                                sound.playCoin();
-                                onBuyItem(perspectivePlayer.id, item.id);
-                              }}
-                              title={check.reason}
-                              className="px-3 py-1 text-xs font-semibold rounded bg-amber-500 hover:bg-amber-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 shrink-0 cursor-pointer"
-                            >
-                              購入
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
+                          )}
 
-                  {nightTab === 'informant' && (
-                    <div className="space-y-2.5">
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {(
-                          [
-                            { id: 'investigate', label: '情報収集' },
-                            { id: 'bag_check', label: '荷物調査' },
-                            { id: 'grave_rob', label: '墓荒らし' },
-                          ] as const
-                        ).map((opt) => {
-                          const optCost = getInformantCost(
-                            perspectivePlayer,
-                            opt.id,
-                            state.phase,
-                            state.nightTurn
-                          );
-                          return (
-                            <button
-                              key={opt.id}
-                              type="button"
-                              onClick={() => setInformantMode(opt.id)}
-                              className={`p-2 rounded-lg border text-left text-xs cursor-pointer ${
-                                informantMode === opt.id
-                                  ? 'bg-sky-500/15 border-sky-400 text-white'
-                                  : 'bg-[#19130f] border-white/10 text-slate-300'
-                              }`}
-                            >
-                              <div className="font-semibold">{opt.label}</div>
-                              <div className="font-mono-num text-amber-300">
-                                {optCost === 0 ? '0ドル（無料）' : `${optCost}ドル`}
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      {informantMode === 'grave_rob' && deadOthers.length === 0 ? (
-                        <div className="p-3 rounded-lg bg-[#19130f] border border-white/10 text-xs text-slate-400 text-center">
-                          まだ死亡者がいません
-                        </div>
-                      ) : (
-                        <div className="space-y-2">
-                          <div className="grid grid-cols-3 gap-1.5">
-                            {(informantMode === 'grave_rob' ? deadOthers : livingOthers).map(
-                              (p) => (
-                                <button
-                                  key={p.id}
-                                  type="button"
-                                  onClick={() => setInformantTargetId(p.id)}
-                                  className={`px-2.5 py-1.5 rounded border text-xs truncate cursor-pointer ${
-                                    informantTargetId === p.id
-                                      ? 'bg-sky-500/15 border-sky-400 text-sky-200'
-                                      : 'bg-[#19130f] border-white/10 text-slate-300'
-                                  }`}
-                                >
-                                  {p.name}
-                                </button>
-                              )
-                            )}
-                          </div>
-                          {(() => {
-                            const cost = getInformantCost(
-                              perspectivePlayer,
-                              informantMode,
-                              state.phase,
-                              state.nightTurn
-                            );
-                            const canPay =
-                              perspectivePlayer.money >= cost && Boolean(informantTargetId);
-                            return (
-                              <button
-                                type="button"
-                                disabled={!canPay || state.actionUsedThisTurn}
-                                onClick={() => {
-                                  sound.playClick();
-                                  onInformant(
-                                    perspectivePlayer.id,
-                                    informantMode,
-                                    informantTargetId
-                                  );
-                                }}
-                                className="w-full py-2 bg-sky-500 hover:bg-sky-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-semibold text-xs rounded-lg inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                              >
-                                <Search className="w-3.5 h-3.5" />
-                                <span>
-                                  {cost === 0
-                                    ? '無料（0ドル）で依頼する'
-                                    : `${cost}ドルで依頼する`}
-                                </span>
-                              </button>
-                            );
-                          })()}
-                        </div>
+                          {nightTab === 'use' && (
+                            <ItemUseSection
+                              player={perspectivePlayer}
+                              phase="NIGHT"
+                              allLiving={livingAll}
+                              livingOthers={livingOthers}
+                              selectedItemUid={selectedItemUid}
+                              onSelectItem={setSelectedItemUid}
+                              targetId={itemTargetId}
+                              onSelectTarget={setItemTargetId}
+                              disabled={hasQueuedAction || hasEndedSelection}
+                              onUse={handleUseItemClick}
+                            />
+                          )}
+                        </>
                       )}
-                    </div>
-                  )}
 
-                  {nightTab === 'use' && (
-                    <ItemUseSection
-                      player={perspectivePlayer}
-                      phase="NIGHT"
-                      allLiving={livingAll}
-                      livingOthers={livingOthers}
-                      selectedItemUid={selectedItemUid}
-                      onSelectItem={setSelectedItemUid}
-                      targetId={itemTargetId}
-                      onSelectTarget={setItemTargetId}
-                      disabled={state.actionUsedThisTurn}
-                      onUse={(uid, target) => {
-                        if (selectedItem?.id === 'hand_axe' || selectedItem?.id === 'light_bow') {
-                          sound.playAttack();
-                        } else if (selectedItem?.id === 'super_potion') {
-                          sound.playHeal();
-                        } else {
-                          sound.playClick();
-                        }
-                        onUseItem(perspectivePlayer.id, uid, target);
-                      }}
-                    />
-                  )}
-                </>
-              )}
-
-              <TurnFooterBar
-                actionUsed={state.actionUsedThisTurn}
-                summary={state.lastActionSummary}
-                skipOnly={isElderNight2Or3}
-                onNext={() => {
-                  sound.playPhaseShift();
-                  onNextTurn();
-                }}
-              />
-              </div>
-            </div>
-          ) : (
-            /* DAY ACTION CONSOLE */
-            <div className="relative overflow-hidden bg-[#2a201a] border-2 border-amber-200/20 pixel-frame rounded-xl p-4">
-              <SceneBackdrop
-                src={SCENE_BACKDROPS.day}
-                alt="昼のギルド評議場"
-                opacityClass="opacity-50"
-                scrimClass="bg-gradient-to-b from-[#2b2016]/45 via-[#241b15]/62 to-[#1d1510]/80"
-              />
-              <div className="relative z-10 space-y-3.5">
-              <div className="space-y-2 bg-[#19130f]/85 border border-white/10 rounded-lg p-3">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="text-slate-300 inline-flex items-center gap-1">
-                    <MessageSquare className="w-3.5 h-3.5 text-amber-300" />
-                    会議発言
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    <select
-                      value={quickTargetId}
-                      onChange={(e) => setQuickTargetId(e.target.value)}
-                      className="text-xs bg-[#19130f] border border-white/10 rounded px-1.5 py-0.5 text-slate-200"
-                      aria-label="対象"
-                    >
-                      {livingOthers.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() => handleQuickStatement('{target} は『人狼』だった！')}
-                      className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/10 text-red-300 cursor-pointer"
-                    >
-                      人狼報告
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleQuickStatement('{target} は『冒険者』だった。')}
-                      className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/10 text-sky-300 cursor-pointer"
-                    >
-                      冒険者報告
-                    </button>
-                  </div>
-                </div>
-
-                <form onSubmit={handleSendChatSubmit} className="flex gap-2">
-                  <input
-                    type="text"
-                    value={chatText}
-                    onChange={(e) => setChatText(e.target.value)}
-                    placeholder="発言を入力..."
-                    maxLength={120}
-                    className="flex-1 px-2.5 py-1.5 text-xs bg-[#19130f] border border-white/10 rounded text-white focus:outline-none focus:border-amber-400"
-                  />
-                  <button
-                    type="submit"
-                    className="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
-                  >
-                    <Send className="w-3 h-3" />
-                    <span>送信</span>
-                  </button>
-                </form>
-              </div>
-
-              <div className="grid grid-cols-2 gap-1 p-1 bg-[#19130f] rounded-lg border border-white/10">
-                <button
-                  type="button"
-                  onClick={() => setDayTab('use')}
-                  className={`py-1.5 text-xs font-medium rounded cursor-pointer ${
-                    dayTab === 'use'
-                      ? 'bg-amber-500 text-slate-950 font-semibold'
-                      : 'text-slate-300'
-                  }`}
-                >
-                  アイテム使用
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDayTab('transfer')}
-                  className={`py-1.5 text-xs font-medium rounded cursor-pointer ${
-                    dayTab === 'transfer'
-                      ? 'bg-amber-500 text-slate-950 font-semibold'
-                      : 'text-slate-300'
-                  }`}
-                >
-                  アイテム譲渡
-                </button>
-              </div>
-
-              {dayTab === 'use' ? (
-                <ItemUseSection
-                  player={perspectivePlayer}
-                  phase="DAY"
-                  allLiving={livingAll}
-                  livingOthers={livingOthers}
-                  selectedItemUid={selectedItemUid}
-                  onSelectItem={setSelectedItemUid}
-                  targetId={itemTargetId}
-                  onSelectTarget={setItemTargetId}
-                  disabled={state.actionUsedThisTurn}
-                  onUse={(uid, target) => {
-                    if (
-                      selectedItem?.id === 'hand_axe' ||
-                      selectedItem?.id === 'light_bow' ||
-                      selectedItem?.id === 'holy_cross'
-                    ) {
-                      sound.playAttack();
-                    } else if (selectedItem?.id === 'super_potion') {
-                      sound.playHeal();
-                    } else {
-                      sound.playClick();
-                    }
-                    onUseItem(perspectivePlayer.id, uid, target);
-                  }}
-                />
-              ) : (
-                <div className="space-y-2.5">
-                  {isAddict && (
-                    <div className="px-2.5 py-1.5 rounded-lg bg-fuchsia-950/50 border border-fuchsia-400/40 text-[11px] text-fuchsia-100 flex items-center gap-1.5">
-                      <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                      <span>中毒者状態（光の弓矢は購入不可 · 3日目の昼に老人へ変化）</span>
-                    </div>
-                  )}
-                  {perspectivePlayer.inventory.length === 0 ? (
-                    <div
-                      className={`p-3 rounded-lg bg-[#19130f] border text-xs text-center ${
-                        isAddict ? 'border-fuchsia-400/35 text-fuchsia-200/80' : 'border-white/10 text-slate-400'
-                      }`}
-                    >
-                      譲渡できるアイテムがありません
-                    </div>
-                  ) : (
-                    <>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        {perspectivePlayer.inventory.map((it) => (
-                          <button
-                            key={it.uid}
-                            type="button"
-                            onClick={() => setSelectedItemUid(it.uid)}
-                            className={`px-2.5 py-1.5 rounded border text-xs text-left cursor-pointer ${
-                              selectedItemUid === it.uid
-                                ? 'bg-amber-500/15 border-amber-400 text-amber-200'
-                                : 'bg-[#19130f] border-white/10 text-slate-300'
-                            }`}
-                          >
-                            {ITEM_CATALOG[it.id].name}
-                          </button>
-                        ))}
-                      </div>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {livingOthers.map((p) => (
-                          <button
-                            key={p.id}
-                            type="button"
-                            onClick={() => setTransferTargetId(p.id)}
-                            className={`px-2.5 py-1.5 rounded border text-xs truncate cursor-pointer ${
-                              transferTargetId === p.id
-                                ? 'bg-amber-500/15 border-amber-400 text-amber-200'
-                                : 'bg-[#19130f] border-white/10 text-slate-300'
-                            }`}
-                          >
-                            {p.name}
-                          </button>
-                        ))}
-                      </div>
-                      <button
-                        type="button"
-                        disabled={
-                          !selectedItemUid || !transferTargetId || state.actionUsedThisTurn
-                        }
-                        onClick={() => {
-                          sound.playClick();
-                          onTransferItem(
-                            perspectivePlayer.id,
-                            selectedItemUid,
-                            transferTargetId
-                          );
-                        }}
-                        className="w-full py-2 bg-amber-500 hover:bg-amber-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-semibold text-xs rounded-lg inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                      >
-                        <Gift className="w-3.5 h-3.5" />
-                        <span>譲渡する</span>
-                      </button>
+                      <TurnFooterBar
+                        hasQueuedAction={hasQueuedAction}
+                        queuedLabel={queuedLabel}
+                        skipOnly={isElderNight2Or3}
+                        onEndSelection={handleEndSelectionClick}
+                      />
                     </>
                   )}
                 </div>
-              )}
-
-              <TurnFooterBar
-                actionUsed={state.actionUsedThisTurn}
-                summary={state.lastActionSummary}
-                onNext={() => {
-                  sound.playPhaseShift();
-                  onNextTurn();
-                }}
-              />
               </div>
-            </div>
-          )}
-        </section>
+            ) : (
+              /* DAY ACTION CONSOLE */
+              <div className="relative overflow-hidden bg-[#2a201a] border-2 border-amber-200/20 pixel-frame rounded-xl p-4">
+                <SceneBackdrop
+                  src={SCENE_BACKDROPS.day}
+                  alt="昼のギルド評議場"
+                  opacityClass="opacity-50"
+                  scrimClass="bg-gradient-to-b from-[#2b2016]/45 via-[#241b15]/62 to-[#1d1510]/80"
+                />
+                <div className="relative z-10 space-y-3.5">
+                  <div className="space-y-2 bg-[#19130f]/85 border border-white/10 rounded-lg p-3">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-slate-300 inline-flex items-center gap-1">
+                        <MessageSquare className="w-3.5 h-3.5 text-amber-300" />
+                        会議発言
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <select
+                          value={quickTargetId}
+                          onChange={(e) => setQuickTargetId(e.target.value)}
+                          className="text-xs bg-[#19130f] border border-white/10 rounded px-1.5 py-0.5 text-slate-200"
+                          aria-label="対象"
+                        >
+                          {livingOthers.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => handleQuickStatement('{target} は『人狼』だった！')}
+                          className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/10 text-red-300 cursor-pointer"
+                        >
+                          人狼報告
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleQuickStatement('{target} は『冒険者』だった。')}
+                          className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/10 text-sky-300 cursor-pointer"
+                        >
+                          冒険者報告
+                        </button>
+                      </div>
+                    </div>
+
+                    <form onSubmit={handleSendChatSubmit} className="flex gap-2">
+                      <input
+                        type="text"
+                        value={chatText}
+                        onChange={(e) => setChatText(e.target.value)}
+                        placeholder="発言を入力..."
+                        maxLength={120}
+                        className="flex-1 px-2.5 py-1.5 text-xs bg-[#19130f] border border-white/10 rounded text-white focus:outline-none focus:border-amber-400"
+                      />
+                      <button
+                        type="submit"
+                        className="px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded text-xs font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                      >
+                        <Send className="w-3 h-3" />
+                        <span>送信</span>
+                      </button>
+                    </form>
+                  </div>
+
+                  {hasEndedSelection ? (
+                    <WaitingSelectionCard
+                      readyCount={readyCount}
+                      totalLiving={livingAll.length}
+                      queuedLabel={queuedLabel}
+                    />
+                  ) : (
+                    <>
+                      {hasQueuedAction && queuedLabel && (
+                        <ReservedActionBanner
+                          label={queuedLabel}
+                          onCancel={handleCancelReservation}
+                        />
+                      )}
+
+                      <div className="grid grid-cols-2 gap-1 p-1 bg-[#19130f] rounded-lg border border-white/10">
+                        <button
+                          type="button"
+                          onClick={() => setDayTab('use')}
+                          className={`py-1.5 text-xs font-medium rounded cursor-pointer ${
+                            dayTab === 'use'
+                              ? 'bg-amber-500 text-slate-950 font-semibold'
+                              : 'text-slate-300'
+                          }`}
+                        >
+                          アイテム使用
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDayTab('transfer')}
+                          className={`py-1.5 text-xs font-medium rounded cursor-pointer ${
+                            dayTab === 'transfer'
+                              ? 'bg-amber-500 text-slate-950 font-semibold'
+                              : 'text-slate-300'
+                          }`}
+                        >
+                          アイテム譲渡
+                        </button>
+                      </div>
+
+                      {dayTab === 'use' ? (
+                        <ItemUseSection
+                          player={perspectivePlayer}
+                          phase="DAY"
+                          allLiving={livingAll}
+                          livingOthers={livingOthers}
+                          selectedItemUid={selectedItemUid}
+                          onSelectItem={setSelectedItemUid}
+                          targetId={itemTargetId}
+                          onSelectTarget={setItemTargetId}
+                          disabled={hasQueuedAction || hasEndedSelection}
+                          onUse={handleUseItemClick}
+                        />
+                      ) : (
+                        <div className="space-y-2.5">
+                          {isAddict && (
+                            <div className="px-2.5 py-1.5 rounded-lg bg-fuchsia-950/50 border border-fuchsia-400/40 text-[11px] text-fuchsia-100 flex items-center gap-1.5">
+                              <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                              <span>中毒者状態（光の弓矢は購入不可 · 3日目の昼に老人へ変化）</span>
+                            </div>
+                          )}
+                          {perspectivePlayer.inventory.length === 0 ? (
+                            <div
+                              className={`p-3 rounded-lg bg-[#19130f] border text-xs text-center ${
+                                isAddict ? 'border-fuchsia-400/35 text-fuchsia-200/80' : 'border-white/10 text-slate-400'
+                              }`}
+                            >
+                              譲渡できるアイテムがありません
+                            </div>
+                          ) : (
+                            <>
+                              <div className="grid grid-cols-2 gap-1.5">
+                                {perspectivePlayer.inventory.map((it) => (
+                                  <button
+                                    key={it.uid}
+                                    type="button"
+                                    onClick={() => setSelectedItemUid(it.uid)}
+                                    className={`px-2.5 py-1.5 rounded border text-xs text-left cursor-pointer ${
+                                      selectedItemUid === it.uid
+                                        ? 'bg-amber-500/15 border-amber-400 text-amber-200'
+                                        : 'bg-[#19130f] border-white/10 text-slate-300'
+                                    }`}
+                                  >
+                                    {ITEM_CATALOG[it.id].name}
+                                  </button>
+                                ))}
+                              </div>
+                              <div className="grid grid-cols-3 gap-1.5">
+                                {livingOthers.map((p) => (
+                                  <button
+                                    key={p.id}
+                                    type="button"
+                                    onClick={() => setTransferTargetId(p.id)}
+                                    className={`px-2.5 py-1.5 rounded border text-xs truncate cursor-pointer ${
+                                      transferTargetId === p.id
+                                        ? 'bg-amber-500/15 border-amber-400 text-amber-200'
+                                        : 'bg-[#19130f] border-white/10 text-slate-300'
+                                    }`}
+                                  >
+                                    {p.name}
+                                  </button>
+                                ))}
+                              </div>
+                              <button
+                                type="button"
+                                disabled={
+                                  !selectedItemUid ||
+                                  !transferTargetId ||
+                                  hasQueuedAction ||
+                                  hasEndedSelection
+                                }
+                                onClick={handleTransferClick}
+                                className="w-full py-2 bg-amber-500 hover:bg-amber-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-semibold text-xs rounded-lg inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                              >
+                                <Gift className="w-3.5 h-3.5" />
+                                <span>譲渡する</span>
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      )}
+
+                      <TurnFooterBar
+                        hasQueuedAction={hasQueuedAction}
+                        queuedLabel={queuedLabel}
+                        onEndSelection={handleEndSelectionClick}
+                      />
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+          </section>
         </div>
       </main>
 
@@ -1087,16 +1274,17 @@ export const GameBoard: React.FC<GameBoardProps> = ({
         onUpdateNote={updateRosterNote}
       />
 
+      <RolesModal
+        open={rolesOpen}
+        onClose={() => setRolesOpen(false)}
+        state={state}
+      />
+
       <LogModal
         open={logOpen}
         onClose={() => setLogOpen(false)}
         state={state}
-        canSendDayChat={
-          state.phase === 'DAY' &&
-          perspectivePlayer.alive &&
-          !isSoloSpectating &&
-          (state.settings.mode === 'online' || isHumanTurn)
-        }
+        canSendDayChat={canSendDayChat}
         livingOthers={livingOthers}
         quickTargetId={quickTargetId}
         onChangeQuickTarget={setQuickTargetId}
@@ -1105,9 +1293,74 @@ export const GameBoard: React.FC<GameBoardProps> = ({
         onSendChatSubmit={handleSendChatSubmit}
         onQuickStatement={handleQuickStatement}
       />
+
+      <ConfirmModal
+        open={pendingConfirm !== null}
+        title={pendingConfirm?.title ?? ''}
+        description={pendingConfirm?.description ?? ''}
+        confirmLabel={pendingConfirm?.confirmLabel}
+        danger={pendingConfirm?.danger}
+        onCancel={() => setPendingConfirm(null)}
+        onConfirm={() => pendingConfirm?.onConfirm()}
+      />
     </div>
   );
 };
+
+interface ReservedActionBannerProps {
+  label: string;
+  onCancel: () => void;
+}
+
+const ReservedActionBanner: React.FC<ReservedActionBannerProps> = ({ label, onCancel }) => (
+  <div className="px-3 py-2 rounded-lg bg-amber-500/15 border border-amber-400/45 flex items-center justify-between gap-2 text-xs">
+    <div className="flex items-center gap-2 min-w-0">
+      <CheckCircle2 className="w-4 h-4 text-amber-300 shrink-0" />
+      <span className="text-amber-100 truncate">
+        予約中：<strong className="text-white">{label}</strong>
+      </span>
+    </div>
+    <button
+      type="button"
+      onClick={onCancel}
+      className="px-2.5 py-1 rounded bg-[#19130f] hover:bg-red-950/60 border border-white/15 hover:border-red-400/50 text-stone-200 hover:text-red-200 inline-flex items-center gap-1 shrink-0 cursor-pointer"
+    >
+      <RotateCcw className="w-3 h-3" />
+      <span>予約を取り消す</span>
+    </button>
+  </div>
+);
+
+interface WaitingSelectionCardProps {
+  readyCount: number;
+  totalLiving: number;
+  queuedLabel: string | null;
+}
+
+const WaitingSelectionCard: React.FC<WaitingSelectionCardProps> = ({
+  readyCount,
+  totalLiving,
+  queuedLabel,
+}) => (
+  <div className="p-5 rounded-lg bg-[#19130f]/85 border border-emerald-400/30 text-center space-y-2">
+    <Hourglass className="w-6 h-6 text-emerald-300 mx-auto" />
+    <div className="font-display text-base font-bold text-white">
+      選択終了済み — 他のプレイヤーを待っています（
+      <span className="font-mono-num text-emerald-300">
+        {readyCount}/{totalLiving}人
+      </span>
+      ）
+    </div>
+    <p className="text-xs text-stone-300">
+      {queuedLabel
+        ? `予約行動：${queuedLabel}`
+        : '行動なし（パス）で確定しています。'}
+    </p>
+    <p className="text-[11px] text-slate-400">
+      生存者全員が「選択終了」を押すとランダム順に行動が実行されます。
+    </p>
+  </div>
+);
 
 interface ItemUseSectionProps {
   player: Player;
@@ -1239,38 +1492,38 @@ const ItemUseSection: React.FC<ItemUseSectionProps> = ({
 };
 
 interface TurnFooterBarProps {
-  actionUsed: boolean;
-  summary: string | null;
+  hasQueuedAction: boolean;
+  queuedLabel: string | null;
   skipOnly?: boolean;
-  onNext: () => void;
+  onEndSelection: () => void;
 }
 
 const TurnFooterBar: React.FC<TurnFooterBarProps> = ({
-  actionUsed,
-  summary,
+  hasQueuedAction,
+  queuedLabel,
   skipOnly = false,
-  onNext,
+  onEndSelection,
 }) => (
   <div className="pt-3 border-t border-white/10 flex items-center justify-between gap-2">
     <div className="text-xs text-slate-300 truncate">
-      {actionUsed ? (
-        <span className="text-amber-200">{summary}</span>
+      {hasQueuedAction ? (
+        <span className="text-amber-200">予約済：{queuedLabel}</span>
       ) : skipOnly ? (
         <span className="text-slate-400">このターンは行動できません</span>
       ) : (
-        <span className="text-slate-400">行動を選択するか次へ</span>
+        <span className="text-slate-400">行動を予約するか、選択終了でパスします</span>
       )}
     </div>
     <button
       type="button"
-      onClick={onNext}
-      className={`px-4 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
-        actionUsed || skipOnly
+      onClick={onEndSelection}
+      className={`px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+        hasQueuedAction || skipOnly
           ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
-          : 'bg-white/10 hover:bg-white/15 text-white border border-white/10'
+          : 'bg-white/10 hover:bg-white/15 text-white border border-white/15'
       }`}
     >
-      {actionUsed ? '次の手番へ' : skipOnly ? 'スキップして次へ' : 'パスして次へ'}
+      選択終了
     </button>
   </div>
 );

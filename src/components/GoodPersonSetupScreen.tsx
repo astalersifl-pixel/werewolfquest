@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Coins, HandHeart } from 'lucide-react';
 import { Player } from '../types/game';
+import { ConfirmModal } from './ConfirmModal';
 
 interface GoodPersonSetupScreenProps {
   giver: Player;
@@ -15,6 +16,9 @@ export const GoodPersonSetupScreen: React.FC<GoodPersonSetupScreenProps> = ({
 }) => {
   const candidates = players.filter((p) => p.id !== giver.id);
   const [selectedId, setSelectedId] = useState<string>(candidates[0]?.id ?? '');
+  const [confirmOpen, setConfirmOpen] = useState(false);
+
+  const selectedPlayer = candidates.find((p) => p.id === selectedId);
 
   return (
     <div className="min-h-screen bg-[#1e1713] text-[#f5efe8] flex items-center justify-center p-6">
@@ -55,13 +59,27 @@ export const GoodPersonSetupScreen: React.FC<GoodPersonSetupScreenProps> = ({
         <button
           type="button"
           disabled={!selectedId}
-          onClick={() => onConfirmGift(giver.id, selectedId)}
+          onClick={() => setConfirmOpen(true)}
           className="w-full py-3 px-6 bg-amber-500 hover:bg-amber-400 disabled:bg-slate-700 text-slate-950 font-semibold rounded-lg inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
         >
           <Coins className="w-4 h-4" />
           <span>1ドルを渡してゲームを始める</span>
         </button>
       </div>
+
+      <ConfirmModal
+        open={confirmOpen}
+        title="贈与先の確認"
+        description={`${selectedPlayer?.name ?? '選択したプレイヤー'} さんに 1ドル を渡します。よろしいですか？`}
+        confirmLabel="渡して決定"
+        onCancel={() => setConfirmOpen(false)}
+        onConfirm={() => {
+          setConfirmOpen(false);
+          if (selectedId) {
+            onConfirmGift(giver.id, selectedId);
+          }
+        }}
+      />
     </div>
   );
 };

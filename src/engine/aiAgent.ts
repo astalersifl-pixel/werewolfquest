@@ -1,15 +1,10 @@
-import type { GameState, ItemId, Player } from '../types/game.ts';
+import type { GameState, ItemId, Player, QueuedAction } from '../types/game.ts';
 import {
   addChatMessage,
   canBuyItem,
   canUseItem,
   getShuffledWorkCards,
   isElderRestrictedNightTurn,
-  performBuyItem,
-  performInformant,
-  performTransferItem,
-  performUseItem,
-  performWork,
 } from './gameLogic.ts';
 
 function pickRandom<T>(items: T[]): T | null {
@@ -63,9 +58,12 @@ export function runCpuDayChat(state: GameState, cpu: Player): GameState {
     if (cpu.role === 'adventurer') {
       statements.push(`情報屋の結果を共有する。${recentIntel.resultText}`);
     } else if (cpu.role === 'werewolf' || cpu.role === 'accomplice') {
-      const fakeTarget = pickRandom(others.filter((o) => o.role === 'adventurer')) ?? pickRandom(others);
+      const fakeTarget =
+        pickRandom(others.filter((o) => o.role === 'adventurer')) ?? pickRandom(others);
       if (fakeTarget && Math.random() < 0.7) {
-        statements.push(`昨夜 ${fakeTarget.name} を調べたところ、『人狼』と出た。注意した方がいい。`);
+        statements.push(
+          `昨夜 ${fakeTarget.name} を調べたところ、『人狼』と出た。注意した方がいい。`
+        );
       }
     }
   } else {
@@ -91,32 +89,40 @@ export function runCpuDayChat(state: GameState, cpu: Player): GameState {
   return addChatMessage(state, cpu.id, chosen);
 }
 
-export function runCpuTurn(state: GameState): GameState {
-  const activeId = state.turnOrder[state.activeTurnIndex];
-  const cpu = state.players.find((p) => p.id === activeId);
-  if (!cpu || !cpu.alive || cpu.isHuman) return state;
+export function applyCpuDayChats(state: GameState): GameState {
+  if (state.phase !== 'DAY' || state.winner) return state;
+  let curr = state;
+  const aliveCpus = curr.players.filter((p) => p.alive && !p.isHuman);
+  for (const cpu of aliveCpus) {
+    if (Math.random() < 0.6) {
+      curr = runCpuDayChat(curr, cpu);
+    }
+  }
+  return curr;
+}
+
+export function decideCpuAction(state: GameState, cpu: Player): QueuedAction {
+  if (!cpu.alive || cpu.isHuman) return { kind: 'none' };
 
   const others = state.players.filter((p) => p.alive && p.id !== cpu.id);
   const deadOthers = state.players.filter((p) => !p.alive && p.id !== cpu.id);
   const knownWolves = getKnownWerewolves(cpu, state.players);
 
-  // DAY TURN: discuss, use item, or transfer item
+  // DAY TURN: use item or transfer item
   if (state.phase === 'DAY') {
-    let next = Math.random() < 0.65 ? runCpuDayChat(state, cpu) : state;
-
     // 1. Heal self if wounded
     const potion = cpu.inventory.find((it) => it.id === 'super_potion');
     if (cpu.wounded && potion) {
-      return performUseItem(next, cpu.id, potion.uid, cpu.id);
+      return { kind: 'useItem', itemUid: potion.uid, targetId: cpu.id };
     }
 
     // 2. Holy cross in Day against suspected Vampire
     const cross = cpu.inventory.find((it) => it.id === 'holy_cross');
     if (cross) {
-      const vampSuspects = getSuspectedVampires(cpu, next);
-      const target = pickRandom(vampSuspects) ?? (next.cycle >= 2 ? pickRandom(others) : null);
+      const vampSuspects = getSuspectedVampires(cpu, state);
+      const target = pickRandom(vampSuspects) ?? (state.cycle >= 2 ? pickRandom(others) : null);
       if (target) {
-        return performUseItem(next, cpu.id, cross.uid, target.id);
+        return { kind: 'useItem', itemUid: cross.uid, targetId: target.id };
       }
     }
 
@@ -126,7 +132,7 @@ export function runCpuTurn(state: GameState): GameState {
       if (axe && others.length > 0) {
         const target = pickRandom(others);
         if (target) {
-          return performTransferItem(next, cpu.id, axe.uid, target.id);
+          return { kind: 'transferItem', itemUid: axe.uid, targetId: target.id };
         }
       }
     }
@@ -138,7 +144,7 @@ export function runCpuTurn(state: GameState): GameState {
         const nonWolves = others.filter((o) => o.role !== 'werewolf');
         const target = pickRandom(nonWolves);
         if (target && Math.random() < 0.75) {
-          return performUseItem(next, cpu.id, axe.uid, target.id);
+          return { kind: 'useItem', itemUid: axe.uid, targetId: target.id };
         }
       }
     }
@@ -154,21 +160,21 @@ export function runCpuTurn(state: GameState): GameState {
             : others;
       const target = pickRandom(candidates);
       if (target) {
-        return performUseItem(next, cpu.id, bow.uid, target.id);
+        return { kind: 'useItem', itemUid: bow.uid, targetId: target.id };
       }
     }
 
-    return next;
+    return { kind: 'none' };
   }
 
   // NIGHT TURN: Use item, Buy item, Informant, or Work
   // 1. Heal self immediately if wounded
   const potion = cpu.inventory.find((it) => it.id === 'super_potion');
   if (cpu.wounded && potion) {
-    return performUseItem(state, cpu.id, potion.uid, cpu.id);
+    return { kind: 'useItem', itemUid: potion.uid, targetId: cpu.id };
   }
   if (cpu.wounded && cpu.money >= 2 && canBuyItem(cpu, 'super_potion').ok) {
-    return performBuyItem(state, cpu.id, 'super_potion');
+    return { kind: 'buyItem', itemId: 'super_potion' };
   }
 
   // 2. Werewolf combat priority
@@ -176,12 +182,11 @@ export function runCpuTurn(state: GameState): GameState {
     const axe = cpu.inventory.find((it) => it.id === 'hand_axe');
     const nonWolves = others.filter((o) => o.role !== 'werewolf');
     if (axe && nonWolves.length > 0 && Math.random() < 0.85) {
-      // Prefer wounded or non-vampire if known
       const target = pickRandom(nonWolves);
-      if (target) return performUseItem(state, cpu.id, axe.uid, target.id);
+      if (target) return { kind: 'useItem', itemUid: axe.uid, targetId: target.id };
     }
     if (!axe && cpu.money >= 3 && canBuyItem(cpu, 'hand_axe').ok) {
-      return performBuyItem(state, cpu.id, 'hand_axe');
+      return { kind: 'buyItem', itemId: 'hand_axe' };
     }
   }
 
@@ -189,7 +194,7 @@ export function runCpuTurn(state: GameState): GameState {
   if (cpu.role === 'accomplice') {
     const hasAxe = cpu.inventory.some((it) => it.id === 'hand_axe');
     if (!hasAxe && cpu.money >= 3 && Math.random() < 0.7) {
-      return performBuyItem(state, cpu.id, 'hand_axe');
+      return { kind: 'buyItem', itemId: 'hand_axe' };
     }
   }
 
@@ -213,19 +218,19 @@ export function runCpuTurn(state: GameState): GameState {
       (state.cycle >= 2 || Math.random() < 0.45 ? pickRandom(others) : null);
 
     if (chosenTarget) {
-      return performUseItem(state, cpu.id, bow.uid, chosenTarget.id);
+      return { kind: 'useItem', itemUid: bow.uid, targetId: chosenTarget.id };
     }
   }
 
   // 5. Use Smoke Bomb defensively if holding one and no global smoke active
   const smoke = cpu.inventory.find((it) => it.id === 'smoke_bomb');
   if (smoke && state.globalSmokeTurns === 0 && Math.random() < 0.7) {
-    return performUseItem(state, cpu.id, smoke.uid);
+    return { kind: 'useItem', itemUid: smoke.uid };
   }
 
   // Elder restrictions in Night: Night 2 & 3 -> skip only! Night 1 -> free Informant!
   if (isElderRestrictedNightTurn(cpu, state.phase, state.nightTurn)) {
-    return state;
+    return { kind: 'none' };
   }
 
   const isElder = cpu.role === 'adventurer' && cpu.trait === 'elder';
@@ -235,7 +240,7 @@ export function runCpuTurn(state: GameState): GameState {
     );
     const target = pickRandom(uninvestigated) ?? pickRandom(others);
     if (target) {
-      return performInformant(state, cpu.id, 'investigate', target.id);
+      return { kind: 'informant', infType: 'investigate', targetId: target.id };
     }
   }
 
@@ -246,17 +251,17 @@ export function runCpuTurn(state: GameState): GameState {
     );
     const target = pickRandom(uninvestigated) ?? pickRandom(others);
     if (target) {
-      return performInformant(state, cpu.id, 'investigate', target.id);
+      return { kind: 'informant', infType: 'investigate', targetId: target.id };
     }
   }
 
   if (cpu.money >= 3 && Math.random() < 0.6) {
     if (deadOthers.length > 0 && cpu.role === 'adventurer' && Math.random() < 0.35) {
       const deadTarget = pickRandom(deadOthers);
-      if (deadTarget) return performInformant(state, cpu.id, 'grave_rob', deadTarget.id);
+      if (deadTarget) return { kind: 'informant', infType: 'grave_rob', targetId: deadTarget.id };
     }
     if (canBuyItem(cpu, 'light_bow').ok) {
-      return performBuyItem(state, cpu.id, 'light_bow');
+      return { kind: 'buyItem', itemId: 'light_bow' };
     }
   }
 
@@ -265,19 +270,19 @@ export function runCpuTurn(state: GameState): GameState {
       cpu.role === 'adventurer' && state.cycle >= 2 && Math.random() < 0.5
         ? 'holy_cross'
         : 'smoke_bomb';
-    return performBuyItem(state, cpu.id, choice);
+    return { kind: 'buyItem', itemId: choice };
   }
 
   if (cpu.money >= 1 && others.length > 0 && Math.random() < 0.2) {
     const target = pickRandom(others);
-    if (target) return performInformant(state, cpu.id, 'bag_check', target.id);
+    if (target) return { kind: 'informant', infType: 'bag_check', targetId: target.id };
   }
 
   // 7. Default: Work (pick 1 of 3 shuffled cards) unless elder
   if (isElder) {
-    return state;
+    return { kind: 'none' };
   }
   const cards = getShuffledWorkCards(cpu.role, cpu.trait);
-  const chosenReward = cards[Math.floor(Math.random() * cards.length)];
-  return performWork(state, cpu.id, chosenReward);
+  const cardIndex = Math.floor(Math.random() * cards.length);
+  return { kind: 'workPick', cardIndex, amount: cards[cardIndex] };
 }

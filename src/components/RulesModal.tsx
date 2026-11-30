@@ -185,8 +185,9 @@ export const RulesModal: React.FC<RulesModalProps> = ({ open, onClose }) => {
           {tab === 'flow' && (
             <div className="space-y-2.5 text-slate-300 leading-relaxed">
               <div className="p-3 rounded-lg bg-[#19130f] border border-white/10 space-y-1">
-                <div className="font-semibold text-white">ターン構成と煙玉・ログ</div>
-                <p>・昼のターン（1ターン）：会議の発言、アイテムの使用、他者へのアイテム譲渡ができます。議論の制限時間がなくなると自動的に夜へ移行します。</p>
+                <div className="font-semibold text-white">同時行動・ターン構成・煙玉</div>
+                <p>・全員が行動を選択（またはパス）して「選択終了」を押すと、行動がランダムな順番で同時に実行されます。</p>
+                <p>・昼のターン（1ターン）：会議の発言、アイテムの使用、他者へのアイテム譲渡ができます。制限時間がなくなると夜へ移行します。</p>
                 <p>・夜のターン（3ターン）：アイテム購入、アイテム使用、情報屋、仕事から選んで行動します。</p>
                 <p>・煙玉は全体に影響し、2ターンの間すべての手斧・光の弓矢の命中率が10%になります。</p>
               </div>
@@ -195,7 +196,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({ open, onClose }) => {
                 <p>・冒険者サイド：すべての人狼を討伐すれば勝利。</p>
                 <p>・人狼サイド：すべての冒険者を倒せば勝利（共犯者も勝利）。</p>
                 <p>・吸血鬼：上記いずれかの決着時に生存していれば単独勝利。</p>
-                <p>・闇堕ち（冒険者特性）：自分が死亡した瞬間に即単独勝利。</p>
+                <p>・道化師（てるてる）（冒険者特性）：自分が死亡した瞬間に即単独勝利。</p>
               </div>
               <div className="p-3 rounded-lg bg-[#19130f] border border-white/10 space-y-1">
                 <div className="font-semibold text-white">ボイスチャット（オンライン部屋）</div>

@@ -19,18 +19,19 @@ import {
 } from './src/types/game.ts';
 import {
   addChatMessage,
-  advanceTurn,
   applyGoodPersonGift,
+  clearPlayerAction,
   createInitialGameState,
-  forceTransitionDayToNight,
+  describeQueuedAction,
   getShuffledWorkCards,
-  performBuyItem,
-  performInformant,
-  performTransferItem,
-  performUseItem,
-  performWork,
+  queuePlayerAction,
 } from './src/engine/gameLogic.ts';
-import { runCpuTurn } from './src/engine/aiAgent.ts';
+import {
+  forceTransitionDayToNight,
+  markPlayerEndSelection,
+  runCpuOnlySimultaneousTurn,
+} from './src/engine/turnResolver.ts';
+import { applyCpuDayChats } from './src/engine/aiAgent.ts';
 
 interface RoomClientMeta {
   playerName: string;
@@ -190,14 +191,20 @@ function sanitizeStateForPlayer(state: GameState, viewerId: string): GameState {
       ? state.players.filter((p) => p.role === 'werewolf').map((p) => p.id)
       : [];
 
-  const activeId = state.turnOrder[state.activeTurnIndex];
+  const viewerAction = state.pendingActions?.[viewerId];
+  const viewerActionSummary =
+    viewerAction && viewerAction.kind !== 'none'
+      ? `予約中：${describeQueuedAction(state, viewerId, viewerAction)}`
+      : null;
 
   return {
     ...state,
     serverNow,
     viewerPlayerId: viewerId,
     knownWerewolfIds,
-    lastActionSummary: activeId === viewerId ? state.lastActionSummary : null,
+    pendingActions: viewerAction ? { [viewerId]: viewerAction } : {},
+    actionUsedThisTurn: Boolean(viewerAction && viewerAction.kind !== 'none'),
+    lastActionSummary: viewerActionSummary,
     players: state.players.map((p) => {
       if (p.id === viewerId) {
         if (p.role === 'adventurer' && p.trait === 'demon_possessed') {
@@ -398,29 +405,16 @@ function scheduleCpuIfNeeded(room: ServerRoom): void {
     return;
   }
 
-  const activeId = state.turnOrder[state.activeTurnIndex];
-  const activePlayer = state.players.find((p) => p.id === activeId);
-  if (!activePlayer || activePlayer.isHuman || !activePlayer.alive) return;
+  // Only auto-advance when ALL human players are dead (spectator mode)
+  const aliveHumans = state.players.filter((p) => p.isHuman && p.alive);
+  if (aliveHumans.length > 0) return;
 
   room.cpuTimer = setTimeout(() => {
     room.cpuTimer = null;
     if (!room.gameState || room.gameState.screen !== 'PLAYING' || room.gameState.winner) return;
-    const currId = room.gameState.turnOrder[room.gameState.activeTurnIndex];
-    const curr = room.gameState.players.find((p) => p.id === currId);
-    if (!curr || curr.isHuman) return;
 
     const prevState = room.gameState;
-    let updated = runCpuTurn(room.gameState);
-    if (updated.winner) {
-      room.status = 'GAME_OVER';
-      room.gameState = updated;
-      enforceVoiceMuteTransitions(room, prevState, updated);
-      broadcastGameState(room);
-      scheduleDayTimeoutIfNeeded(room);
-      return;
-    }
-
-    updated = advanceTurn(updated);
+    const updated = runCpuOnlySimultaneousTurn(room.gameState);
     if (updated.winner) {
       room.status = 'GAME_OVER';
     }
@@ -430,7 +424,7 @@ function scheduleCpuIfNeeded(room: ServerRoom): void {
     broadcastGameState(room);
     scheduleCpuIfNeeded(room);
     scheduleDayTimeoutIfNeeded(room);
-  }, 650);
+  }, 1100);
 }
 
 function detachSocket(ws: WebSocket, removeFromLobbyIfWaiting: boolean): void {
@@ -735,7 +729,11 @@ async function startServer() {
           startPhase: boundRoom.startPhase,
           dayDurationSec: boundRoom.dayDurationSec,
         };
-        boundRoom.gameState = createInitialGameState(settings, humanNames.length);
+        let initial = createInitialGameState(settings, humanNames.length);
+        if (initial.screen === 'PLAYING' && initial.phase === 'DAY') {
+          initial = applyCpuDayChats(initial);
+        }
+        boundRoom.gameState = initial;
         boundRoom.status = 'PLAYING';
         boundRoom.updatedAt = Date.now();
         enforceVoiceMuteTransitions(boundRoom, null, boundRoom.gameState);
@@ -748,7 +746,11 @@ async function startServer() {
       if (type === 'room:rematch') {
         if (!boundRoom.gameState || boundRoom.status !== 'GAME_OVER') return;
         const humanCount = boundRoom.gameState.players.filter((p) => p.isHuman).length;
-        boundRoom.gameState = createInitialGameState(boundRoom.gameState.settings, humanCount);
+        let initial = createInitialGameState(boundRoom.gameState.settings, humanCount);
+        if (initial.screen === 'PLAYING' && initial.phase === 'DAY') {
+          initial = applyCpuDayChats(initial);
+        }
+        boundRoom.gameState = initial;
         boundRoom.status = 'PLAYING';
         boundRoom.updatedAt = Date.now();
         enforceVoiceMuteTransitions(boundRoom, null, boundRoom.gameState);
@@ -834,46 +836,59 @@ async function startServer() {
           if (state.screen === 'GOOD_PERSON_SETUP' && state.goodPersonQueue.includes(player.id)) {
             const targetId = String(action.targetId ?? '');
             nextState = applyGoodPersonGift(state, player.id, targetId);
+            if (nextState.screen === 'PLAYING' && nextState.phase === 'DAY') {
+              nextState = applyCpuDayChats(nextState);
+            }
           }
         } else if (action.kind === 'sendChat') {
           if (state.screen === 'PLAYING' && state.phase === 'DAY' && player.alive) {
             nextState = addChatMessage(state, player.id, String(action.text ?? ''));
           }
         } else if (state.screen === 'PLAYING') {
-          const activeId = state.turnOrder[state.activeTurnIndex];
-          if (activeId !== player.id || !player.alive) {
-            sendJson(ws, { type: 'room:error', message: '現在はあなたの手番ではありません。' });
+          if (!player.alive) {
+            sendJson(ws, { type: 'room:error', message: '死亡しているため行動できません。' });
             return;
           }
 
-          if (action.kind === 'workPick' && !state.actionUsedThisTurn && state.phase === 'NIGHT') {
+          if (action.kind === 'workPick' && state.phase === 'NIGHT') {
             const cards = getShuffledWorkCards(player.role, player.trait);
             const idx = Number(action.cardIndex);
             const safeIdx = Number.isInteger(idx) && idx >= 0 && idx < 3 ? idx : 0;
-            nextState = performWork(state, player.id, cards[safeIdx]);
-          } else if (action.kind === 'buyItem' && !state.actionUsedThisTurn && state.phase === 'NIGHT') {
-            nextState = performBuyItem(state, player.id, String(action.itemId) as ItemId);
-          } else if (action.kind === 'informant' && !state.actionUsedThisTurn && state.phase === 'NIGHT') {
+            nextState = queuePlayerAction(state, player.id, {
+              kind: 'workPick',
+              cardIndex: safeIdx,
+              amount: cards[safeIdx],
+            });
+          } else if (action.kind === 'buyItem' && state.phase === 'NIGHT') {
+            nextState = queuePlayerAction(state, player.id, {
+              kind: 'buyItem',
+              itemId: String(action.itemId) as ItemId,
+            });
+          } else if (action.kind === 'informant' && state.phase === 'NIGHT') {
             const infType = action.infType;
             if (infType === 'investigate' || infType === 'bag_check' || infType === 'grave_rob') {
-              nextState = performInformant(state, player.id, infType, String(action.targetId ?? ''));
+              nextState = queuePlayerAction(state, player.id, {
+                kind: 'informant',
+                infType,
+                targetId: String(action.targetId ?? ''),
+              });
             }
-          } else if (action.kind === 'useItem' && !state.actionUsedThisTurn) {
-            nextState = performUseItem(
-              state,
-              player.id,
-              String(action.itemUid ?? ''),
-              action.targetId ? String(action.targetId) : undefined
-            );
-          } else if (action.kind === 'transferItem' && !state.actionUsedThisTurn && state.phase === 'DAY') {
-            nextState = performTransferItem(
-              state,
-              player.id,
-              String(action.itemUid ?? ''),
-              String(action.targetId ?? '')
-            );
-          } else if (action.kind === 'nextTurn') {
-            nextState = advanceTurn(state);
+          } else if (action.kind === 'useItem') {
+            nextState = queuePlayerAction(state, player.id, {
+              kind: 'useItem',
+              itemUid: String(action.itemUid ?? ''),
+              targetId: action.targetId ? String(action.targetId) : undefined,
+            });
+          } else if (action.kind === 'transferItem' && state.phase === 'DAY') {
+            nextState = queuePlayerAction(state, player.id, {
+              kind: 'transferItem',
+              itemUid: String(action.itemUid ?? ''),
+              targetId: String(action.targetId ?? ''),
+            });
+          } else if (action.kind === 'cancelAction') {
+            nextState = clearPlayerAction(state, player.id);
+          } else if (action.kind === 'endSelection' || action.kind === 'nextTurn') {
+            nextState = markPlayerEndSelection(state, player.id);
           }
         }
 
