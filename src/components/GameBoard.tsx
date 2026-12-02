@@ -63,8 +63,8 @@ interface GameBoardProps {
   onBuyItem: (playerId: string, itemId: ItemId) => void;
   onInformant: (
     playerId: string,
-    action: 'investigate' | 'bag_check' | 'grave_rob',
-    targetId: string
+    action: 'investigate' | 'accomplice_eye' | 'grave_rob',
+    targetId?: string
   ) => void;
   onUseItem: (playerId: string, itemUid: string, targetId?: string) => void;
   onTransferItem: (fromId: string, itemUid: string, toId: string) => void;
@@ -163,7 +163,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   const deadOthers = state.players.filter((p) => !p.alive && p.id !== perspectivePlayer.id);
   const readyCount = livingAll.filter((p) => state.readyPlayerIds.includes(p.id)).length;
 
-  const [informantMode, setInformantMode] = useState<'investigate' | 'bag_check' | 'grave_rob'>(
+  const [informantMode, setInformantMode] = useState<'investigate' | 'accomplice_eye' | 'grave_rob'>(
     'investigate'
   );
   const [informantTargetId, setInformantTargetId] = useState<string>(livingOthers[0]?.id ?? '');
@@ -243,39 +243,57 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   const handleBuyClick = (itemId: ItemId) => {
     if (hasEndedSelection || hasQueuedAction) return;
     const item = ITEM_CATALOG[itemId];
+    const isInstantPotion = itemId === 'super_potion';
     setPendingConfirm({
       title: '夜店での購入確認',
-      description: `「${item.name}」（${item.price}ドル）を購入する行動を予約しますか？`,
-      confirmLabel: '購入を予約',
+      description: isInstantPotion
+        ? `「${item.name}」（${item.price}ドル）を購入しますか？（購入時に即発動し、自分の傷を治します）`
+        : `「${item.name}」（${item.price}ドル）を購入する行動を予約しますか？`,
+      confirmLabel: isInstantPotion ? '購入・即発動を予約' : '購入を予約',
       onConfirm: () => {
         setPendingConfirm(null);
-        sound.playCoin();
+        if (isInstantPotion) {
+          sound.playHeal();
+        } else {
+          sound.playCoin();
+        }
         onBuyItem(perspectivePlayer.id, item.id);
       },
     });
   };
 
   const handleInformantClick = () => {
-    if (hasEndedSelection || hasQueuedAction || !informantTargetId) return;
-    const targetName =
-      state.players.find((p) => p.id === informantTargetId)?.name ?? '選択対象';
+    if (hasEndedSelection || hasQueuedAction) return;
+    if (informantMode !== 'accomplice_eye' && !informantTargetId) return;
+
     const cost = getInformantCost(
       perspectivePlayer,
       informantMode,
       state.phase,
       state.nightTurn
     );
-    const modeLabel =
-      informantMode === 'investigate'
-        ? '情報収集'
-        : informantMode === 'bag_check'
-          ? '荷物調査'
-          : '墓荒らし';
+    const costLabel = cost === 0 ? '無料・0ドル' : `${cost}ドル`;
+
+    if (informantMode === 'accomplice_eye') {
+      setPendingConfirm({
+        title: '情報屋への依頼確認',
+        description: `「共犯者の目」（${costLabel}）を予約しますか？人狼が1人判明します（2人以上いる場合はランダム）。`,
+        confirmLabel: '依頼を予約',
+        onConfirm: () => {
+          setPendingConfirm(null);
+          sound.playClick();
+          onInformant(perspectivePlayer.id, 'accomplice_eye');
+        },
+      });
+      return;
+    }
+
+    const targetName =
+      state.players.find((p) => p.id === informantTargetId)?.name ?? '選択対象';
+    const modeLabel = informantMode === 'investigate' ? '情報収集' : '墓荒らし';
     setPendingConfirm({
       title: '情報屋への依頼確認',
-      description: `${targetName} さんへの「${modeLabel}」（${
-        cost === 0 ? '無料・0ドル' : `${cost}ドル`
-      }）を予約しますか？`,
+      description: `${targetName} さんへの「${modeLabel}」（${costLabel}）を予約しますか？`,
       confirmLabel: '依頼を予約',
       onConfirm: () => {
         setPendingConfirm(null);
@@ -950,7 +968,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                                 {(
                                   [
                                     { id: 'investigate', label: '情報収集' },
-                                    { id: 'bag_check', label: '荷物調査' },
+                                    { id: 'accomplice_eye', label: '共犯者の目' },
                                     { id: 'grave_rob', label: '墓荒らし' },
                                   ] as const
                                 ).map((opt) => {
@@ -986,24 +1004,30 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                                 </div>
                               ) : (
                                 <div className="space-y-2">
-                                  <div className="grid grid-cols-3 gap-1.5">
-                                    {(informantMode === 'grave_rob' ? deadOthers : livingOthers).map(
-                                      (p) => (
-                                        <button
-                                          key={p.id}
-                                          type="button"
-                                          onClick={() => setInformantTargetId(p.id)}
-                                          className={`px-2.5 py-1.5 rounded border text-xs truncate cursor-pointer ${
-                                            informantTargetId === p.id
-                                              ? 'bg-sky-500/15 border-sky-400 text-sky-200'
-                                              : 'bg-[#19130f] border-white/10 text-slate-300'
-                                          }`}
-                                        >
-                                          {p.name}
-                                        </button>
-                                      )
-                                    )}
-                                  </div>
+                                  {informantMode === 'accomplice_eye' ? (
+                                    <div className="p-3 rounded-lg bg-[#19130f] border border-white/10 text-xs text-slate-200 leading-relaxed">
+                                      人狼を1人知ることができます（人狼が2人以上いる場合はランダムで1人判明します）。
+                                    </div>
+                                  ) : (
+                                    <div className="grid grid-cols-3 gap-1.5">
+                                      {(informantMode === 'grave_rob' ? deadOthers : livingOthers).map(
+                                        (p) => (
+                                          <button
+                                            key={p.id}
+                                            type="button"
+                                            onClick={() => setInformantTargetId(p.id)}
+                                            className={`px-2.5 py-1.5 rounded border text-xs truncate cursor-pointer ${
+                                              informantTargetId === p.id
+                                                ? 'bg-sky-500/15 border-sky-400 text-sky-200'
+                                                : 'bg-[#19130f] border-white/10 text-slate-300'
+                                            }`}
+                                          >
+                                            {p.name}
+                                          </button>
+                                        )
+                                      )}
+                                    </div>
+                                  )}
                                   {(() => {
                                     const cost = getInformantCost(
                                       perspectivePlayer,
@@ -1012,7 +1036,9 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                                       state.nightTurn
                                     );
                                     const canPay =
-                                      perspectivePlayer.money >= cost && Boolean(informantTargetId);
+                                      perspectivePlayer.money >= cost &&
+                                      (informantMode === 'accomplice_eye' ||
+                                        Boolean(informantTargetId));
                                     return (
                                       <button
                                         type="button"

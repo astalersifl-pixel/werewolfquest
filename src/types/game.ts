@@ -56,7 +56,7 @@ export interface IntelRecord {
   id: string;
   cycle: number;
   phaseLabel: string;
-  type: 'investigate' | 'bag_check' | 'grave_rob';
+  type: 'investigate' | 'accomplice_eye' | 'grave_rob';
   targetId: string;
   targetName: string;
   resultText: string;
@@ -123,8 +123,8 @@ export type QueuedAction =
   | { kind: 'buyItem'; itemId: ItemId }
   | {
       kind: 'informant';
-      infType: 'investigate' | 'bag_check' | 'grave_rob';
-      targetId: string;
+      infType: 'investigate' | 'accomplice_eye' | 'grave_rob';
+      targetId?: string;
     }
   | { kind: 'useItem'; itemUid: string; targetId?: string }
   | { kind: 'transferItem'; itemUid: string; targetId: string };
@@ -245,12 +245,12 @@ export const ITEM_CATALOG: Record<ItemId, ItemMetadata> = {
     id: 'super_potion',
     name: '超回復薬',
     price: 2,
-    summary: '光の弓矢の傷を治す',
-    detail: '光の弓矢によって負った傷を完全に治療する。対象を選んで使用できる。',
-    buyRule: '全員購入・使用可',
-    usableInDay: true,
-    usableInNight: true,
-    requiresTarget: true,
+    summary: '購入時に即発動・傷を治す',
+    detail: '夜店で購入すると即座に発動し、自分が光の弓矢で負った傷を完全に治療する（所持品には残らない）。',
+    buyRule: '全員購入可（購入時に即発動）',
+    usableInDay: false,
+    usableInNight: false,
+    requiresTarget: false,
   },
   holy_cross: {
     id: 'holy_cross',
@@ -281,7 +281,7 @@ export const ROLE_DESCRIPTIONS: Record<Role, string> = {
 
 export const TRAIT_LABELS: Record<AdventurerTrait, string> = {
   normal: '一般冒険者',
-  demon_possessed: '悪魔憑き',
+  demon_possessed: '狼憑き',
   good_person: 'お人よし',
   fallen_dark: '道化師（てるてる）',
   addict: '中毒者',

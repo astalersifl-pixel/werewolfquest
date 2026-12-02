@@ -94,7 +94,7 @@ export function isElderRestrictedNightTurn(
 
 export function getInformantCost(
   player: Player,
-  action: 'investigate' | 'bag_check' | 'grave_rob',
+  action: 'investigate' | 'accomplice_eye' | 'grave_rob',
   phase: PhaseType,
   nightTurn: 1 | 2 | 3
 ): number {
@@ -106,7 +106,7 @@ export function getInformantCost(
   ) {
     return 0;
   }
-  return action === 'investigate' ? 5 : action === 'grave_rob' ? 3 : 1;
+  return action === 'investigate' ? 5 : action === 'grave_rob' ? 3 : 2;
 }
 
 export function createInitialGameState(
@@ -393,6 +393,19 @@ export function performBuyItem(state: GameState, playerId: string, itemId: ItemI
 
   const meta = ITEM_CATALOG[itemId];
   player.money -= meta.price;
+
+  if (itemId === 'super_potion') {
+    const wasWounded = player.wounded;
+    player.wounded = false;
+    const msg = wasWounded
+      ? '夜店で「超回復薬」を購入・即発動し、光の弓矢の傷を癒やした！'
+      : '夜店で「超回復薬」を購入・即発動した（傷はなかった）。';
+    player.privateNotices.push(msg);
+    next.actionUsedThisTurn = true;
+    next.lastActionSummary = msg;
+    return next;
+  }
+
   player.inventory.push({
     uid: nextUid('item'),
     id: itemId,
@@ -421,74 +434,85 @@ export function performWork(state: GameState, playerId: string, rewardAmount: nu
 export function performInformant(
   state: GameState,
   playerId: string,
-  action: 'investigate' | 'bag_check' | 'grave_rob',
-  targetId: string,
+  action: 'investigate' | 'accomplice_eye' | 'grave_rob',
+  targetId?: string,
   allowRecentlyDeadTarget = false
 ): GameState {
   const next = structuredClone(state);
   const player = next.players.find((p) => p.id === playerId);
-  const target = next.players.find((p) => p.id === targetId);
-  if (!player || !player.alive || !target) return state;
+  if (!player || !player.alive) return state;
   if (isElderRestrictedNightTurn(player, next.phase, next.nightTurn)) return state;
 
   const cost = getInformantCost(player, action, next.phase, next.nightTurn);
   if (player.money < cost) return state;
 
-  if (action === 'investigate' && !allowRecentlyDeadTarget && !target.alive) return state;
-  if (action === 'grave_rob' && target.alive) return state;
-
-  player.money -= cost;
   const phaseLabel = getPhaseLabel(next.phase, next.nightTurn);
 
-  if (action === 'bag_check') {
-    const itemsText =
-      target.inventory.length === 0
-        ? '所持品なし'
-        : target.inventory
-            .map((it) =>
-              it.id === 'light_bow'
-                ? `${ITEM_CATALOG[it.id].name}(残矢${it.uses ?? 2})`
-                : ITEM_CATALOG[it.id].name
-            )
-            .join('、');
-    const resultText = `${target.name} の荷物調査：${itemsText}`;
+  if (action === 'accomplice_eye') {
+    const otherAliveWolves = next.players.filter(
+      (p) => p.role === 'werewolf' && p.alive && p.id !== player.id
+    );
+    const anyAliveWolves = next.players.filter((p) => p.role === 'werewolf' && p.alive);
+    const allWolves = next.players.filter((p) => p.role === 'werewolf');
+    const pool =
+      otherAliveWolves.length > 0
+        ? otherAliveWolves
+        : anyAliveWolves.length > 0
+          ? anyAliveWolves
+          : allWolves;
+
+    if (pool.length === 0) return state;
+
+    player.money -= cost;
+    const chosenWolf = pool[Math.floor(Math.random() * pool.length)];
+    const resultText = `共犯者の目：${chosenWolf.name} は『人狼』だ！`;
+
     player.intelHistory.unshift({
       id: nextUid('intel'),
       cycle: next.cycle,
       phaseLabel,
-      type: 'bag_check',
-      targetId: target.id,
-      targetName: target.name,
+      type: 'accomplice_eye',
+      targetId: chosenWolf.id,
+      targetName: chosenWolf.name,
       resultText,
     });
     player.privateNotices.push(resultText);
     next.lastActionSummary = resultText;
-  } else {
-    let deliverOnCycle = next.cycle;
-    let deliverOnNightTurn = next.nightTurn + 1;
-    if (next.nightTurn === 3) {
-      deliverOnCycle = next.cycle + 1;
-      deliverOnNightTurn = 1;
-    }
-
-    player.pendingIntel.push({
-      id: nextUid('pending'),
-      type: action,
-      targetId: target.id,
-      targetName: target.name,
-      deliverOnCycle,
-      deliverOnNightTurn,
-    });
-
-    const actionName = action === 'investigate' ? '情報収集' : '墓荒らし';
-    const timingHint =
-      next.nightTurn === 3
-        ? '昼を挟むため、次の夜のターン1で判明します'
-        : `次の夜ターン（${deliverOnNightTurn}/3）で判明します`;
-    const msg = `${target.name} への${actionName}を依頼した（${timingHint}）。`;
-    player.privateNotices.push(msg);
-    next.lastActionSummary = msg;
+    next.actionUsedThisTurn = true;
+    return next;
   }
+
+  const target = next.players.find((p) => p.id === targetId);
+  if (!target) return state;
+  if (action === 'investigate' && !allowRecentlyDeadTarget && !target.alive) return state;
+  if (action === 'grave_rob' && target.alive) return state;
+
+  player.money -= cost;
+
+  let deliverOnCycle = next.cycle;
+  let deliverOnNightTurn = next.nightTurn + 1;
+  if (next.nightTurn === 3) {
+    deliverOnCycle = next.cycle + 1;
+    deliverOnNightTurn = 1;
+  }
+
+  player.pendingIntel.push({
+    id: nextUid('pending'),
+    type: action,
+    targetId: target.id,
+    targetName: target.name,
+    deliverOnCycle,
+    deliverOnNightTurn,
+  });
+
+  const actionName = action === 'investigate' ? '情報収集' : '墓荒らし';
+  const timingHint =
+    next.nightTurn === 3
+      ? '昼を挟むため、次の夜のターン1で判明します'
+      : `次の夜ターン（${deliverOnNightTurn}/3）で判明します`;
+  const msg = `${target.name} への${actionName}を依頼した（${timingHint}）。`;
+  player.privateNotices.push(msg);
+  next.lastActionSummary = msg;
 
   next.actionUsedThisTurn = true;
   return next;
@@ -737,16 +761,16 @@ export function describeQueuedAction(
       return `仕事（カード ${action.cardIndex + 1}）`;
     case 'buyItem': {
       const meta = ITEM_CATALOG[action.itemId];
-      return `夜店で「${meta.name}」（${meta.price}ドル）を購入`;
+      return action.itemId === 'super_potion'
+        ? `夜店で「${meta.name}」（${meta.price}ドル）を購入・即発動`
+        : `夜店で「${meta.name}」（${meta.price}ドル）を購入`;
     }
     case 'informant': {
+      if (action.infType === 'accomplice_eye') {
+        return '情報屋「共犯者の目」（人狼を1人特定）';
+      }
       const target = state.players.find((p) => p.id === action.targetId);
-      const label =
-        action.infType === 'investigate'
-          ? '情報収集'
-          : action.infType === 'bag_check'
-            ? '荷物調査'
-            : '墓荒らし';
+      const label = action.infType === 'investigate' ? '情報収集' : '墓荒らし';
       return `${target?.name ?? '対象'} への${label}`;
     }
     case 'useItem': {
@@ -787,12 +811,16 @@ export function validateQueuedAction(
       return canBuyItem(player, action.itemId).ok;
     }
     if (action.kind === 'informant') {
+      const cost = getInformantCost(player, action.infType, state.phase, state.nightTurn);
+      if (player.money < cost) return false;
+      if (action.infType === 'accomplice_eye') {
+        return state.players.some((p) => p.role === 'werewolf');
+      }
       const target = state.players.find((p) => p.id === action.targetId);
       if (!target || target.id === player.id) return false;
       if (action.infType === 'grave_rob' && target.alive) return false;
-      if (action.infType !== 'grave_rob' && !target.alive) return false;
-      const cost = getInformantCost(player, action.infType, state.phase, state.nightTurn);
-      return player.money >= cost;
+      if (action.infType === 'investigate' && !target.alive) return false;
+      return true;
     }
     if (action.kind === 'useItem') {
       const item = player.inventory.find((it) => it.uid === action.itemUid);

@@ -20,7 +20,10 @@ function getKnownWerewolves(player: Player, allPlayers: Player[]): Set<string> {
     }
   }
   for (const intel of player.intelHistory) {
-    if (intel.type === 'investigate' && intel.resultText.includes('『人狼』')) {
+    if (
+      (intel.type === 'investigate' || intel.type === 'accomplice_eye') &&
+      intel.resultText.includes('『人狼』')
+    ) {
       known.add(intel.targetId);
     }
   }
@@ -49,7 +52,7 @@ export function runCpuDayChat(state: GameState, cpu: Player): GameState {
   const statements: string[] = [];
 
   if (cpu.wounded) {
-    statements.push('昨夜、光の弓矢で傷を負った。超回復薬を持っている人がいたら助けてほしい。');
+    statements.push('昨夜、光の弓矢で傷を負った。今夜、超回復薬を買って回復しなければ。');
   }
 
   // Share or bluff investigation intel
@@ -110,13 +113,7 @@ export function decideCpuAction(state: GameState, cpu: Player): QueuedAction {
 
   // DAY TURN: use item or transfer item
   if (state.phase === 'DAY') {
-    // 1. Heal self if wounded
-    const potion = cpu.inventory.find((it) => it.id === 'super_potion');
-    if (cpu.wounded && potion) {
-      return { kind: 'useItem', itemUid: potion.uid, targetId: cpu.id };
-    }
-
-    // 2. Holy cross in Day against suspected Vampire
+    // 1. Holy cross in Day against suspected Vampire
     const cross = cpu.inventory.find((it) => it.id === 'holy_cross');
     if (cross) {
       const vampSuspects = getSuspectedVampires(cpu, state);
@@ -168,11 +165,7 @@ export function decideCpuAction(state: GameState, cpu: Player): QueuedAction {
   }
 
   // NIGHT TURN: Use item, Buy item, Informant, or Work
-  // 1. Heal self immediately if wounded
-  const potion = cpu.inventory.find((it) => it.id === 'super_potion');
-  if (cpu.wounded && potion) {
-    return { kind: 'useItem', itemUid: potion.uid, targetId: cpu.id };
-  }
+  // 1. Buy Super Potion immediately if wounded (activates on purchase)
   if (cpu.wounded && cpu.money >= 2 && canBuyItem(cpu, 'super_potion').ok) {
     return { kind: 'buyItem', itemId: 'super_potion' };
   }
@@ -265,17 +258,16 @@ export function decideCpuAction(state: GameState, cpu: Player): QueuedAction {
     }
   }
 
+  if (cpu.money >= 2 && cpu.role !== 'werewolf' && Math.random() < 0.3) {
+    return { kind: 'informant', infType: 'accomplice_eye' };
+  }
+
   if (cpu.money >= 2 && Math.random() < 0.35) {
     const choice: ItemId =
       cpu.role === 'adventurer' && state.cycle >= 2 && Math.random() < 0.5
         ? 'holy_cross'
         : 'smoke_bomb';
     return { kind: 'buyItem', itemId: choice };
-  }
-
-  if (cpu.money >= 1 && others.length > 0 && Math.random() < 0.2) {
-    const target = pickRandom(others);
-    if (target) return { kind: 'informant', infType: 'bag_check', targetId: target.id };
   }
 
   // 7. Default: Work (pick 1 of 3 shuffled cards) unless elder

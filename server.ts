@@ -866,11 +866,11 @@ async function startServer() {
             });
           } else if (action.kind === 'informant' && state.phase === 'NIGHT') {
             const infType = action.infType;
-            if (infType === 'investigate' || infType === 'bag_check' || infType === 'grave_rob') {
+            if (infType === 'investigate' || infType === 'accomplice_eye' || infType === 'grave_rob') {
               nextState = queuePlayerAction(state, player.id, {
                 kind: 'informant',
                 infType,
-                targetId: String(action.targetId ?? ''),
+                targetId: action.targetId ? String(action.targetId) : undefined,
               });
             }
           } else if (action.kind === 'useItem') {

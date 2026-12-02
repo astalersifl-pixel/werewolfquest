@@ -158,7 +158,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({ open, onClose }) => {
                       <strong className="text-white">情報収集 (5ドル):</strong> 生存者1人の役職を見る。翌ターン（次が昼なら次の夜）判明。
                     </div>
                     <div>
-                      <strong className="text-white">荷物調査 (1ドル):</strong> 1人の所持品を即座に確認。
+                      <strong className="text-white">共犯者の目 (2ドル):</strong> 人狼を1人知る（2人以上いる場合はランダムで1人判明）。
                     </div>
                     <div>
                       <strong className="text-white">墓荒らし (3ドル):</strong> 死亡者1人の役職を見る。翌ターン（次が昼なら次の夜）判明。
