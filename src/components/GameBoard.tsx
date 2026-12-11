@@ -48,7 +48,6 @@ import { VoiceChatControls } from '../hooks/useVoiceChat';
 import { VoiceChatBar } from './VoiceChatBar';
 import { DayCountdownTimer } from './DayCountdownTimer';
 import { LogModal, RolesModal, RosterModal } from './GameModals';
-import { ConfirmModal } from './ConfirmModal';
 import { RoleArtwork, SCENE_BACKDROPS, SceneBackdrop, TraitArtwork } from './PixelArtwork';
 import { sound } from '../utils/sound';
 
@@ -76,14 +75,6 @@ interface GameBoardProps {
 
 type NightTab = 'work' | 'shop' | 'informant' | 'use';
 type DayTab = 'use' | 'transfer';
-
-interface PendingConfirmState {
-  title: string;
-  description: string;
-  confirmLabel?: string;
-  danger?: boolean;
-  onConfirm: () => void;
-}
 
 export const GameBoard: React.FC<GameBoardProps> = ({
   state,
@@ -134,7 +125,6 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   const [rolesOpen, setRolesOpen] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
   const [lastSeenLogCount, setLastSeenLogCount] = useState<number>(state.logs.length);
-  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmState | null>(null);
 
   // Interactive Roster Note Dropdowns (freely editable by anyone at any time)
   const [rosterNotes, setRosterNotes] = useState<
@@ -175,7 +165,6 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   const [quickTargetId, setQuickTargetId] = useState<string>(livingOthers[0]?.id ?? '');
 
   useEffect(() => {
-    setPendingConfirm(null);
     setSelectedItemUid(perspectivePlayer.inventory[0]?.uid ?? '');
     setItemTargetId(livingOthers[0]?.id ?? '');
     setTransferTargetId(livingOthers[0]?.id ?? '');
@@ -193,8 +182,10 @@ export const GameBoard: React.FC<GameBoardProps> = ({
     setRosterOpen(false);
     setRolesOpen(false);
     setLogOpen(false);
-    setPendingConfirm(null);
-  }, [perspectivePlayer.id]);
+    if (perspectivePlayer.role !== 'accomplice' && informantMode === 'accomplice_eye') {
+      setInformantMode('investigate');
+    }
+  }, [perspectivePlayer.id, perspectivePlayer.role, informantMode]);
 
   useEffect(() => {
     if (informantMode === 'grave_rob') {
@@ -227,161 +218,110 @@ export const GameBoard: React.FC<GameBoardProps> = ({
       : [];
 
   const handleCardPick = (idx: number) => {
-    if (hasEndedSelection || hasQueuedAction) return;
-    setPendingConfirm({
-      title: '仕事カードの選択確認',
-      description: `「カード ${idx + 1}」をこのターンの行動として予約しますか？（報酬は全員の選択終了後に確定します）`,
-      confirmLabel: '予約する',
-      onConfirm: () => {
-        setPendingConfirm(null);
-        sound.playCardFlip();
-        onWorkPick(perspectivePlayer.id, workCards[idx], idx);
-      },
-    });
+    if (hasEndedSelection) return;
+    if (queuedAction?.kind === 'workPick' && queuedAction.cardIndex === idx) {
+      sound.playClick();
+      onCancelAction(perspectivePlayer.id);
+      return;
+    }
+    sound.playCardFlip();
+    onWorkPick(perspectivePlayer.id, workCards[idx], idx);
   };
 
   const handleBuyClick = (itemId: ItemId) => {
-    if (hasEndedSelection || hasQueuedAction) return;
-    const item = ITEM_CATALOG[itemId];
-    const isInstantPotion = itemId === 'super_potion';
-    setPendingConfirm({
-      title: '夜店での購入確認',
-      description: isInstantPotion
-        ? `「${item.name}」（${item.price}ドル）を購入しますか？（購入時に即発動し、自分の傷を治します）`
-        : `「${item.name}」（${item.price}ドル）を購入する行動を予約しますか？`,
-      confirmLabel: isInstantPotion ? '購入・即発動を予約' : '購入を予約',
-      onConfirm: () => {
-        setPendingConfirm(null);
-        if (isInstantPotion) {
-          sound.playHeal();
-        } else {
-          sound.playCoin();
-        }
-        onBuyItem(perspectivePlayer.id, item.id);
-      },
-    });
+    if (hasEndedSelection) return;
+    if (queuedAction?.kind === 'buyItem' && queuedAction.itemId === itemId) {
+      sound.playClick();
+      onCancelAction(perspectivePlayer.id);
+      return;
+    }
+    if (itemId === 'super_potion') {
+      sound.playHeal();
+    } else {
+      sound.playCoin();
+    }
+    onBuyItem(perspectivePlayer.id, itemId);
   };
 
   const handleInformantClick = () => {
-    if (hasEndedSelection || hasQueuedAction) return;
+    if (hasEndedSelection) return;
+    if (informantMode === 'accomplice_eye' && perspectivePlayer.role !== 'accomplice') return;
     if (informantMode !== 'accomplice_eye' && !informantTargetId) return;
 
-    const cost = getInformantCost(
-      perspectivePlayer,
-      informantMode,
-      state.phase,
-      state.nightTurn
-    );
-    const costLabel = cost === 0 ? '無料・0ドル' : `${cost}ドル`;
+    const isSameSelection =
+      queuedAction?.kind === 'informant' &&
+      queuedAction.infType === informantMode &&
+      (informantMode === 'accomplice_eye' || queuedAction.targetId === informantTargetId);
 
-    if (informantMode === 'accomplice_eye') {
-      setPendingConfirm({
-        title: '情報屋への依頼確認',
-        description: `「共犯者の目」（${costLabel}）を予約しますか？人狼が1人判明します（2人以上いる場合はランダム）。`,
-        confirmLabel: '依頼を予約',
-        onConfirm: () => {
-          setPendingConfirm(null);
-          sound.playClick();
-          onInformant(perspectivePlayer.id, 'accomplice_eye');
-        },
-      });
+    if (isSameSelection) {
+      sound.playClick();
+      onCancelAction(perspectivePlayer.id);
       return;
     }
 
-    const targetName =
-      state.players.find((p) => p.id === informantTargetId)?.name ?? '選択対象';
-    const modeLabel = informantMode === 'investigate' ? '情報収集' : '墓荒らし';
-    setPendingConfirm({
-      title: '情報屋への依頼確認',
-      description: `${targetName} さんへの「${modeLabel}」（${costLabel}）を予約しますか？`,
-      confirmLabel: '依頼を予約',
-      onConfirm: () => {
-        setPendingConfirm(null);
-        sound.playClick();
-        onInformant(perspectivePlayer.id, informantMode, informantTargetId);
-      },
-    });
+    sound.playClick();
+    onInformant(
+      perspectivePlayer.id,
+      informantMode,
+      informantMode === 'accomplice_eye' ? undefined : informantTargetId
+    );
   };
 
   const handleUseItemClick = (uid: string, target?: string) => {
-    if (hasEndedSelection || hasQueuedAction) return;
+    if (hasEndedSelection) return;
     const item = perspectivePlayer.inventory.find((it) => it.uid === uid);
     if (!item) return;
-    const meta = ITEM_CATALOG[item.id];
-    const targetName = target
-      ? state.players.find((p) => p.id === target)?.name ?? '選択対象'
-      : null;
+
+    const isSameSelection =
+      queuedAction?.kind === 'useItem' &&
+      queuedAction.itemUid === uid &&
+      (queuedAction.targetId ?? undefined) === (target ?? undefined);
+
+    if (isSameSelection) {
+      sound.playClick();
+      onCancelAction(perspectivePlayer.id);
+      return;
+    }
+
     const isAttack =
       item.id === 'hand_axe' || item.id === 'light_bow' || item.id === 'holy_cross';
-    setPendingConfirm({
-      title: 'アイテム使用の確認',
-      description: targetName
-        ? `${targetName} さんに「${meta.name}」を使用する行動を予約しますか？`
-        : `「${meta.name}」を使用する行動を予約しますか？`,
-      confirmLabel: '使用を予約',
-      danger: isAttack,
-      onConfirm: () => {
-        setPendingConfirm(null);
-        if (isAttack) {
-          sound.playAttack();
-        } else if (item.id === 'super_potion') {
-          sound.playHeal();
-        } else {
-          sound.playClick();
-        }
-        onUseItem(perspectivePlayer.id, uid, target);
-      },
-    });
+    if (isAttack) {
+      sound.playAttack();
+    } else if (item.id === 'super_potion') {
+      sound.playHeal();
+    } else {
+      sound.playClick();
+    }
+    onUseItem(perspectivePlayer.id, uid, target);
   };
 
   const handleTransferClick = () => {
-    if (hasEndedSelection || hasQueuedAction || !selectedItemUid || !transferTargetId) return;
-    const item = perspectivePlayer.inventory.find((it) => it.uid === selectedItemUid);
-    if (!item) return;
-    const itemName = ITEM_CATALOG[item.id].name;
-    const targetName =
-      state.players.find((p) => p.id === transferTargetId)?.name ?? '選択対象';
-    setPendingConfirm({
-      title: 'アイテム譲渡の確認',
-      description: `${targetName} さんに「${itemName}」を譲渡する行動を予約しますか？`,
-      confirmLabel: '譲渡を予約',
-      onConfirm: () => {
-        setPendingConfirm(null);
-        sound.playClick();
-        onTransferItem(perspectivePlayer.id, selectedItemUid, transferTargetId);
-      },
-    });
+    if (hasEndedSelection || !selectedItemUid || !transferTargetId) return;
+    const isSameSelection =
+      queuedAction?.kind === 'transferItem' &&
+      queuedAction.itemUid === selectedItemUid &&
+      queuedAction.targetId === transferTargetId;
+
+    if (isSameSelection) {
+      sound.playClick();
+      onCancelAction(perspectivePlayer.id);
+      return;
+    }
+
+    sound.playClick();
+    onTransferItem(perspectivePlayer.id, selectedItemUid, transferTargetId);
   };
 
   const handleCancelReservation = () => {
     if (hasEndedSelection || !hasQueuedAction) return;
-    setPendingConfirm({
-      title: '予約の取り消し確認',
-      description: `現在予約中の「${queuedLabel}」を取り消しますか？`,
-      confirmLabel: '取り消す',
-      danger: true,
-      onConfirm: () => {
-        setPendingConfirm(null);
-        sound.playClick();
-        onCancelAction(perspectivePlayer.id);
-      },
-    });
+    sound.playClick();
+    onCancelAction(perspectivePlayer.id);
   };
 
   const handleEndSelectionClick = () => {
     if (hasEndedSelection) return;
-    setPendingConfirm({
-      title: '選択終了の確認',
-      description: hasQueuedAction
-        ? `「${queuedLabel}」を予約して選択終了します。よろしいですか？（確定後は変更できません）`
-        : 'このターンは行動せず（パス）で選択終了します。よろしいですか？',
-      confirmLabel: '選択終了する',
-      onConfirm: () => {
-        setPendingConfirm(null);
-        sound.playPhaseShift();
-        onEndSelection(perspectivePlayer.id);
-      },
-    });
+    sound.playPhaseShift();
+    onEndSelection(perspectivePlayer.id);
   };
 
   const handleSendChatSubmit = (e: React.FormEvent) => {
@@ -826,25 +766,39 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                           <div className="grid grid-cols-4 gap-1 p-1 bg-[#19130f]/85 rounded-lg border border-white/10">
                             {(
                               [
-                                { id: 'work', label: '仕事' },
-                                { id: 'shop', label: '夜店' },
-                                { id: 'informant', label: '情報屋' },
-                                { id: 'use', label: '使用' },
+                                { id: 'work', label: '仕事', matchKind: 'workPick' },
+                                { id: 'shop', label: '夜店', matchKind: 'buyItem' },
+                                { id: 'informant', label: '情報屋', matchKind: 'informant' },
+                                { id: 'use', label: '使用', matchKind: 'useItem' },
                               ] as const
-                            ).map((t) => (
-                              <button
-                                key={t.id}
-                                type="button"
-                                onClick={() => setNightTab(t.id)}
-                                className={`py-1.5 text-xs font-medium rounded transition-colors cursor-pointer ${
-                                  nightTab === t.id
-                                    ? 'bg-amber-500 text-slate-950 font-semibold'
-                                    : 'text-slate-300 hover:text-white'
-                                }`}
-                              >
-                                {t.label}
-                              </button>
-                            ))}
+                            ).map((t) => {
+                              const hasChoiceHere = queuedAction?.kind === t.matchKind;
+                              return (
+                                <button
+                                  key={t.id}
+                                  type="button"
+                                  onClick={() => setNightTab(t.id)}
+                                  className={`py-1.5 text-xs font-medium rounded transition-all cursor-pointer relative inline-flex items-center justify-center gap-1 ${
+                                    nightTab === t.id
+                                      ? hasChoiceHere
+                                        ? 'bg-amber-400 text-slate-950 font-semibold shadow-[0_0_12px_rgba(245,158,11,0.5)]'
+                                        : 'bg-amber-500 text-slate-950 font-semibold'
+                                      : hasChoiceHere
+                                        ? 'bg-amber-500/20 text-amber-200 border border-amber-400/70 shadow-[0_0_10px_rgba(245,158,11,0.35)]'
+                                        : 'text-slate-300 hover:text-white'
+                                  }`}
+                                >
+                                  <span>{t.label}</span>
+                                  {hasChoiceHere && (
+                                    <span
+                                      className={`w-1.5 h-1.5 rounded-full ${
+                                        nightTab === t.id ? 'bg-slate-950' : 'bg-amber-300'
+                                      }`}
+                                    />
+                                  )}
+                                </button>
+                              );
+                            })}
                           </div>
 
                           {nightTab === 'work' &&
@@ -870,23 +824,23 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                                 <div className="grid grid-cols-3 gap-2.5">
                                   {workCards.map((_amount, idx) => {
                                     const isChosen = pickedCardIdx === idx;
-                                    const locked = hasQueuedAction || hasEndedSelection;
+                                    const locked = hasEndedSelection;
                                     return (
                                       <button
                                         key={idx}
                                         type="button"
                                         disabled={locked}
                                         onClick={() => handleCardPick(idx)}
-                                        className={`py-6 rounded-lg border flex flex-col items-center justify-center gap-1.5 transition-transform duration-150 ${
+                                        className={`py-6 rounded-lg flex flex-col items-center justify-center gap-1.5 transition-all duration-150 ${
                                           isChosen
                                             ? isAddict
-                                              ? 'bg-fuchsia-500/20 border-fuchsia-400'
-                                              : 'bg-amber-500/20 border-amber-400'
+                                              ? 'bg-fuchsia-500/25 border-2 border-fuchsia-300 ring-2 ring-fuchsia-400/60 shadow-[0_0_18px_rgba(232,121,249,0.45)] cursor-pointer'
+                                              : 'bg-amber-500/25 border-2 border-amber-300 ring-2 ring-amber-400/60 shadow-[0_0_18px_rgba(245,158,11,0.45)] cursor-pointer'
                                             : locked
-                                              ? 'bg-[#19130f] border-white/10 opacity-45'
+                                              ? 'bg-[#19130f] border border-white/10 opacity-45'
                                               : isAddict
-                                                ? 'bg-gradient-to-b from-fuchsia-950/45 to-[#19130f] border-fuchsia-400/55 hover:border-fuchsia-300 hover:-translate-y-0.5 cursor-pointer'
-                                                : 'bg-[#19130f] border-white/15 hover:border-amber-400/70 hover:-translate-y-0.5 cursor-pointer'
+                                                ? 'bg-gradient-to-b from-fuchsia-950/45 to-[#19130f] border border-fuchsia-400/55 hover:border-fuchsia-300 hover:-translate-y-0.5 cursor-pointer'
+                                                : 'bg-[#19130f] border border-white/15 hover:border-amber-400/70 hover:-translate-y-0.5 cursor-pointer'
                                         }`}
                                       >
                                         {isAddict ? (
@@ -899,14 +853,14 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                                         <span
                                           className={`text-xs ${
                                             isChosen
-                                              ? 'text-amber-200 font-semibold'
+                                              ? 'text-amber-100 font-bold'
                                               : isAddict
                                                 ? 'text-fuchsia-200 font-medium'
                                                 : 'text-slate-300'
                                           }`}
                                         >
                                           {isChosen
-                                            ? '予約済'
+                                            ? '選択中'
                                             : isAddict
                                               ? `中毒 (3ドル) ${idx + 1}`
                                               : `カード ${idx + 1}`}
@@ -926,10 +880,17 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                                   perspectivePlayer.role === 'adventurer' &&
                                   perspectivePlayer.trait === 'addict' &&
                                   item.id === 'light_bow';
+                                const isChosen =
+                                  queuedAction?.kind === 'buyItem' &&
+                                  queuedAction.itemId === item.id;
                                 return (
                                   <div
                                     key={item.id}
-                                    className="px-3 py-2 rounded-lg bg-[#19130f] border border-white/10 flex items-center justify-between gap-2"
+                                    className={`px-3 py-2 rounded-lg flex items-center justify-between gap-2 transition-all ${
+                                      isChosen
+                                        ? 'bg-amber-500/20 border-2 border-amber-300 ring-2 ring-amber-400/50 shadow-[0_0_16px_rgba(245,158,11,0.38)]'
+                                        : 'bg-[#19130f] border border-white/10'
+                                    }`}
                                   >
                                     <div className="min-w-0">
                                       <div className="text-xs font-semibold text-white">
@@ -949,12 +910,16 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                                     </div>
                                     <button
                                       type="button"
-                                      disabled={!check.ok || hasQueuedAction || hasEndedSelection}
+                                      disabled={!check.ok || hasEndedSelection}
                                       onClick={() => handleBuyClick(item.id)}
                                       title={check.reason}
-                                      className="px-3 py-1 text-xs font-semibold rounded bg-amber-500 hover:bg-amber-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 shrink-0 cursor-pointer"
+                                      className={`px-3 py-1 text-xs font-semibold rounded shrink-0 cursor-pointer transition-all ${
+                                        isChosen
+                                          ? 'bg-amber-300 text-slate-950 ring-2 ring-amber-200/70 shadow-[0_0_12px_rgba(252,211,77,0.55)]'
+                                          : 'bg-amber-500 hover:bg-amber-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950'
+                                      }`}
                                     >
-                                      購入
+                                      {isChosen ? '選択中' : '購入'}
                                     </button>
                                   </div>
                                 );
@@ -978,20 +943,46 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                                     state.phase,
                                     state.nightTurn
                                   );
+                                  const isRoleRestricted =
+                                    opt.id === 'accomplice_eye' &&
+                                    perspectivePlayer.role !== 'accomplice';
+                                  const isQueuedOpt =
+                                    queuedAction?.kind === 'informant' &&
+                                    queuedAction.infType === opt.id;
                                   return (
                                     <button
                                       key={opt.id}
                                       type="button"
-                                      onClick={() => setInformantMode(opt.id)}
-                                      className={`p-2 rounded-lg border text-left text-xs cursor-pointer ${
-                                        informantMode === opt.id
-                                          ? 'bg-sky-500/15 border-sky-400 text-white'
-                                          : 'bg-[#19130f] border-white/10 text-slate-300'
+                                      disabled={isRoleRestricted}
+                                      onClick={() => {
+                                        if (!isRoleRestricted) setInformantMode(opt.id);
+                                      }}
+                                      className={`p-2 rounded-lg text-left text-xs transition-all ${
+                                        isRoleRestricted
+                                          ? 'bg-[#19130f] border border-white/5 text-slate-500 opacity-50 cursor-not-allowed'
+                                          : isQueuedOpt
+                                            ? 'bg-sky-500/25 border-2 border-sky-300 ring-2 ring-sky-400/55 shadow-[0_0_14px_rgba(56,189,248,0.4)] text-white cursor-pointer'
+                                            : informantMode === opt.id
+                                              ? 'bg-sky-500/15 border border-sky-400 text-white cursor-pointer'
+                                              : 'bg-[#19130f] border border-white/10 text-slate-300 cursor-pointer'
                                       }`}
                                     >
-                                      <div className="font-semibold">{opt.label}</div>
-                                      <div className="font-mono-num text-amber-300">
-                                        {optCost === 0 ? '0ドル（無料）' : `${optCost}ドル`}
+                                      <div className="font-semibold flex items-center justify-between gap-1">
+                                        <span>{opt.label}</span>
+                                        {isQueuedOpt && (
+                                          <span className="text-[10px] text-sky-200">選択中</span>
+                                        )}
+                                      </div>
+                                      <div
+                                        className={`font-mono-num ${
+                                          isRoleRestricted ? 'text-slate-500' : 'text-amber-300'
+                                        }`}
+                                      >
+                                        {isRoleRestricted
+                                          ? '共犯者専用'
+                                          : optCost === 0
+                                            ? '0ドル（無料）'
+                                            : `${optCost}ドル`}
                                       </div>
                                     </button>
                                   );
@@ -1005,26 +996,41 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                               ) : (
                                 <div className="space-y-2">
                                   {informantMode === 'accomplice_eye' ? (
-                                    <div className="p-3 rounded-lg bg-[#19130f] border border-white/10 text-xs text-slate-200 leading-relaxed">
+                                    <div
+                                      className={`p-3 rounded-lg text-xs leading-relaxed transition-all ${
+                                        queuedAction?.kind === 'informant' &&
+                                        queuedAction.infType === 'accomplice_eye'
+                                          ? 'bg-sky-500/20 border-2 border-sky-300 ring-2 ring-sky-400/45 shadow-[0_0_14px_rgba(56,189,248,0.35)] text-sky-50'
+                                          : 'bg-[#19130f] border border-white/10 text-slate-200'
+                                      }`}
+                                    >
                                       人狼を1人知ることができます（人狼が2人以上いる場合はランダムで1人判明します）。
                                     </div>
                                   ) : (
                                     <div className="grid grid-cols-3 gap-1.5">
                                       {(informantMode === 'grave_rob' ? deadOthers : livingOthers).map(
-                                        (p) => (
-                                          <button
-                                            key={p.id}
-                                            type="button"
-                                            onClick={() => setInformantTargetId(p.id)}
-                                            className={`px-2.5 py-1.5 rounded border text-xs truncate cursor-pointer ${
-                                              informantTargetId === p.id
-                                                ? 'bg-sky-500/15 border-sky-400 text-sky-200'
-                                                : 'bg-[#19130f] border-white/10 text-slate-300'
-                                            }`}
-                                          >
-                                            {p.name}
-                                          </button>
-                                        )
+                                        (p) => {
+                                          const isQueuedTarget =
+                                            queuedAction?.kind === 'informant' &&
+                                            queuedAction.infType === informantMode &&
+                                            queuedAction.targetId === p.id;
+                                          return (
+                                            <button
+                                              key={p.id}
+                                              type="button"
+                                              onClick={() => setInformantTargetId(p.id)}
+                                              className={`px-2.5 py-1.5 rounded text-xs truncate cursor-pointer transition-all ${
+                                                isQueuedTarget
+                                                  ? 'bg-sky-500/25 border-2 border-sky-300 ring-2 ring-sky-400/50 shadow-[0_0_12px_rgba(56,189,248,0.4)] text-white font-semibold'
+                                                  : informantTargetId === p.id
+                                                    ? 'bg-sky-500/15 border border-sky-400 text-sky-200'
+                                                    : 'bg-[#19130f] border border-white/10 text-slate-300'
+                                              }`}
+                                            >
+                                              {p.name}
+                                            </button>
+                                          );
+                                        }
                                       )}
                                     </div>
                                   )}
@@ -1037,20 +1043,32 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                                     );
                                     const canPay =
                                       perspectivePlayer.money >= cost &&
+                                      (informantMode === 'accomplice_eye'
+                                        ? perspectivePlayer.role === 'accomplice'
+                                        : Boolean(informantTargetId));
+                                    const isChosen =
+                                      queuedAction?.kind === 'informant' &&
+                                      queuedAction.infType === informantMode &&
                                       (informantMode === 'accomplice_eye' ||
-                                        Boolean(informantTargetId));
+                                        queuedAction.targetId === informantTargetId);
                                     return (
                                       <button
                                         type="button"
-                                        disabled={!canPay || hasQueuedAction || hasEndedSelection}
+                                        disabled={!canPay || hasEndedSelection}
                                         onClick={handleInformantClick}
-                                        className="w-full py-2 bg-sky-500 hover:bg-sky-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-semibold text-xs rounded-lg inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                                        className={`w-full py-2 font-semibold text-xs rounded-lg inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                                          isChosen
+                                            ? 'bg-sky-400 text-slate-950 ring-2 ring-sky-200/70 shadow-[0_0_16px_rgba(56,189,248,0.5)]'
+                                            : 'bg-sky-500 hover:bg-sky-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950'
+                                        }`}
                                       >
                                         <Search className="w-3.5 h-3.5" />
                                         <span>
-                                          {cost === 0
-                                            ? '無料（0ドル）で依頼する'
-                                            : `${cost}ドルで依頼する`}
+                                          {isChosen
+                                            ? '選択中（クリックで解除）'
+                                            : cost === 0
+                                              ? '無料（0ドル）で選択する'
+                                              : `${cost}ドルで選択する`}
                                         </span>
                                       </button>
                                     );
@@ -1070,7 +1088,13 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                               onSelectItem={setSelectedItemUid}
                               targetId={itemTargetId}
                               onSelectTarget={setItemTargetId}
-                              disabled={hasQueuedAction || hasEndedSelection}
+                              queuedItemUid={
+                                queuedAction?.kind === 'useItem' ? queuedAction.itemUid : undefined
+                              }
+                              queuedTargetId={
+                                queuedAction?.kind === 'useItem' ? queuedAction.targetId : undefined
+                              }
+                              disabled={hasEndedSelection}
                               onUse={handleUseItemClick}
                             />
                           )}
@@ -1171,24 +1195,46 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                         <button
                           type="button"
                           onClick={() => setDayTab('use')}
-                          className={`py-1.5 text-xs font-medium rounded cursor-pointer ${
+                          className={`py-1.5 text-xs font-medium rounded cursor-pointer inline-flex items-center justify-center gap-1.5 transition-all ${
                             dayTab === 'use'
-                              ? 'bg-amber-500 text-slate-950 font-semibold'
-                              : 'text-slate-300'
+                              ? queuedAction?.kind === 'useItem'
+                                ? 'bg-amber-400 text-slate-950 font-semibold shadow-[0_0_12px_rgba(245,158,11,0.5)]'
+                                : 'bg-amber-500 text-slate-950 font-semibold'
+                              : queuedAction?.kind === 'useItem'
+                                ? 'bg-amber-500/20 text-amber-200 border border-amber-400/70 shadow-[0_0_10px_rgba(245,158,11,0.35)]'
+                                : 'text-slate-300'
                           }`}
                         >
-                          アイテム使用
+                          <span>アイテム使用</span>
+                          {queuedAction?.kind === 'useItem' && (
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full ${
+                                dayTab === 'use' ? 'bg-slate-950' : 'bg-amber-300'
+                              }`}
+                            />
+                          )}
                         </button>
                         <button
                           type="button"
                           onClick={() => setDayTab('transfer')}
-                          className={`py-1.5 text-xs font-medium rounded cursor-pointer ${
+                          className={`py-1.5 text-xs font-medium rounded cursor-pointer inline-flex items-center justify-center gap-1.5 transition-all ${
                             dayTab === 'transfer'
-                              ? 'bg-amber-500 text-slate-950 font-semibold'
-                              : 'text-slate-300'
+                              ? queuedAction?.kind === 'transferItem'
+                                ? 'bg-amber-400 text-slate-950 font-semibold shadow-[0_0_12px_rgba(245,158,11,0.5)]'
+                                : 'bg-amber-500 text-slate-950 font-semibold'
+                              : queuedAction?.kind === 'transferItem'
+                                ? 'bg-amber-500/20 text-amber-200 border border-amber-400/70 shadow-[0_0_10px_rgba(245,158,11,0.35)]'
+                                : 'text-slate-300'
                           }`}
                         >
-                          アイテム譲渡
+                          <span>アイテム譲渡</span>
+                          {queuedAction?.kind === 'transferItem' && (
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full ${
+                                dayTab === 'transfer' ? 'bg-slate-950' : 'bg-amber-300'
+                              }`}
+                            />
+                          )}
                         </button>
                       </div>
 
@@ -1202,7 +1248,13 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                           onSelectItem={setSelectedItemUid}
                           targetId={itemTargetId}
                           onSelectTarget={setItemTargetId}
-                          disabled={hasQueuedAction || hasEndedSelection}
+                          queuedItemUid={
+                            queuedAction?.kind === 'useItem' ? queuedAction.itemUid : undefined
+                          }
+                          queuedTargetId={
+                            queuedAction?.kind === 'useItem' ? queuedAction.targetId : undefined
+                          }
+                          disabled={hasEndedSelection}
                           onUse={handleUseItemClick}
                         />
                       ) : (
@@ -1224,51 +1276,77 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                           ) : (
                             <>
                               <div className="grid grid-cols-2 gap-1.5">
-                                {perspectivePlayer.inventory.map((it) => (
-                                  <button
-                                    key={it.uid}
-                                    type="button"
-                                    onClick={() => setSelectedItemUid(it.uid)}
-                                    className={`px-2.5 py-1.5 rounded border text-xs text-left cursor-pointer ${
-                                      selectedItemUid === it.uid
-                                        ? 'bg-amber-500/15 border-amber-400 text-amber-200'
-                                        : 'bg-[#19130f] border-white/10 text-slate-300'
-                                    }`}
-                                  >
-                                    {ITEM_CATALOG[it.id].name}
-                                  </button>
-                                ))}
+                                {perspectivePlayer.inventory.map((it) => {
+                                  const isQueuedTransferItem =
+                                    queuedAction?.kind === 'transferItem' &&
+                                    queuedAction.itemUid === it.uid;
+                                  return (
+                                    <button
+                                      key={it.uid}
+                                      type="button"
+                                      onClick={() => setSelectedItemUid(it.uid)}
+                                      className={`px-2.5 py-1.5 rounded text-xs text-left cursor-pointer transition-all ${
+                                        isQueuedTransferItem
+                                          ? 'bg-amber-500/25 border-2 border-amber-300 ring-2 ring-amber-400/50 shadow-[0_0_12px_rgba(245,158,11,0.38)] text-amber-100 font-semibold'
+                                          : selectedItemUid === it.uid
+                                            ? 'bg-amber-500/15 border border-amber-400 text-amber-200'
+                                            : 'bg-[#19130f] border border-white/10 text-slate-300'
+                                      }`}
+                                    >
+                                      {ITEM_CATALOG[it.id].name}
+                                    </button>
+                                  );
+                                })}
                               </div>
                               <div className="grid grid-cols-3 gap-1.5">
-                                {livingOthers.map((p) => (
+                                {livingOthers.map((p) => {
+                                  const isQueuedTransferTarget =
+                                    queuedAction?.kind === 'transferItem' &&
+                                    queuedAction.itemUid === selectedItemUid &&
+                                    queuedAction.targetId === p.id;
+                                  return (
+                                    <button
+                                      key={p.id}
+                                      type="button"
+                                      onClick={() => setTransferTargetId(p.id)}
+                                      className={`px-2.5 py-1.5 rounded text-xs truncate cursor-pointer transition-all ${
+                                        isQueuedTransferTarget
+                                          ? 'bg-amber-500/25 border-2 border-amber-300 ring-2 ring-amber-400/50 shadow-[0_0_12px_rgba(245,158,11,0.38)] text-amber-100 font-semibold'
+                                          : transferTargetId === p.id
+                                            ? 'bg-amber-500/15 border border-amber-400 text-amber-200'
+                                            : 'bg-[#19130f] border border-white/10 text-slate-300'
+                                      }`}
+                                    >
+                                      {p.name}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              {(() => {
+                                const isChosenTransfer =
+                                  queuedAction?.kind === 'transferItem' &&
+                                  queuedAction.itemUid === selectedItemUid &&
+                                  queuedAction.targetId === transferTargetId;
+                                return (
                                   <button
-                                    key={p.id}
                                     type="button"
-                                    onClick={() => setTransferTargetId(p.id)}
-                                    className={`px-2.5 py-1.5 rounded border text-xs truncate cursor-pointer ${
-                                      transferTargetId === p.id
-                                        ? 'bg-amber-500/15 border-amber-400 text-amber-200'
-                                        : 'bg-[#19130f] border-white/10 text-slate-300'
+                                    disabled={
+                                      !selectedItemUid || !transferTargetId || hasEndedSelection
+                                    }
+                                    onClick={handleTransferClick}
+                                    className={`w-full py-2 font-semibold text-xs rounded-lg inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+                                      isChosenTransfer
+                                        ? 'bg-amber-300 text-slate-950 ring-2 ring-amber-200/70 shadow-[0_0_16px_rgba(245,158,11,0.5)]'
+                                        : 'bg-amber-500 hover:bg-amber-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950'
                                     }`}
                                   >
-                                    {p.name}
+                                    <Gift className="w-3.5 h-3.5" />
+                                    <span>
+                                      {isChosenTransfer ? '選択中（クリックで解除）' : '譲渡を選択する'}
+                                    </span>
                                   </button>
-                                ))}
-                              </div>
-                              <button
-                                type="button"
-                                disabled={
-                                  !selectedItemUid ||
-                                  !transferTargetId ||
-                                  hasQueuedAction ||
-                                  hasEndedSelection
-                                }
-                                onClick={handleTransferClick}
-                                className="w-full py-2 bg-amber-500 hover:bg-amber-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-semibold text-xs rounded-lg inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                              >
-                                <Gift className="w-3.5 h-3.5" />
-                                <span>譲渡する</span>
-                              </button>
+                                );
+                              })()}
                             </>
                           )}
                         </div>
@@ -1319,16 +1397,6 @@ export const GameBoard: React.FC<GameBoardProps> = ({
         onSendChatSubmit={handleSendChatSubmit}
         onQuickStatement={handleQuickStatement}
       />
-
-      <ConfirmModal
-        open={pendingConfirm !== null}
-        title={pendingConfirm?.title ?? ''}
-        description={pendingConfirm?.description ?? ''}
-        confirmLabel={pendingConfirm?.confirmLabel}
-        danger={pendingConfirm?.danger}
-        onCancel={() => setPendingConfirm(null)}
-        onConfirm={() => pendingConfirm?.onConfirm()}
-      />
     </div>
   );
 };
@@ -1339,11 +1407,11 @@ interface ReservedActionBannerProps {
 }
 
 const ReservedActionBanner: React.FC<ReservedActionBannerProps> = ({ label, onCancel }) => (
-  <div className="px-3 py-2 rounded-lg bg-amber-500/15 border border-amber-400/45 flex items-center justify-between gap-2 text-xs">
+  <div className="px-3 py-2 rounded-lg bg-amber-500/20 border border-amber-400/70 shadow-[0_0_14px_rgba(245,158,11,0.28)] flex items-center justify-between gap-2 text-xs">
     <div className="flex items-center gap-2 min-w-0">
       <CheckCircle2 className="w-4 h-4 text-amber-300 shrink-0" />
       <span className="text-amber-100 truncate">
-        予約中：<strong className="text-white">{label}</strong>
+        選択中：<strong className="text-white">{label}</strong>
       </span>
     </div>
     <button
@@ -1352,7 +1420,7 @@ const ReservedActionBanner: React.FC<ReservedActionBannerProps> = ({ label, onCa
       className="px-2.5 py-1 rounded bg-[#19130f] hover:bg-red-950/60 border border-white/15 hover:border-red-400/50 text-stone-200 hover:text-red-200 inline-flex items-center gap-1 shrink-0 cursor-pointer"
     >
       <RotateCcw className="w-3 h-3" />
-      <span>予約を取り消す</span>
+      <span>選択を解除</span>
     </button>
   </div>
 );
@@ -1379,7 +1447,7 @@ const WaitingSelectionCard: React.FC<WaitingSelectionCardProps> = ({
     </div>
     <p className="text-xs text-stone-300">
       {queuedLabel
-        ? `予約行動：${queuedLabel}`
+        ? `確定した行動：${queuedLabel}`
         : '行動なし（パス）で確定しています。'}
     </p>
     <p className="text-[11px] text-slate-400">
@@ -1397,6 +1465,8 @@ interface ItemUseSectionProps {
   onSelectItem: (uid: string) => void;
   targetId: string;
   onSelectTarget: (id: string) => void;
+  queuedItemUid?: string;
+  queuedTargetId?: string;
   disabled: boolean;
   onUse: (itemUid: string, targetId?: string) => void;
 }
@@ -1410,6 +1480,8 @@ const ItemUseSection: React.FC<ItemUseSectionProps> = ({
   onSelectItem,
   targetId,
   onSelectTarget,
+  queuedItemUid,
+  queuedTargetId,
   disabled,
   onUse,
 }) => {
@@ -1444,6 +1516,9 @@ const ItemUseSection: React.FC<ItemUseSectionProps> = ({
   const resolvedTargetId = targets.some((t) => t.id === targetId)
     ? targetId
     : (targets[0]?.id ?? '');
+  const isCurrentChosen =
+    queuedItemUid === activeItem.uid &&
+    (!meta.requiresTarget || queuedTargetId === resolvedTargetId);
 
   return (
     <div className="space-y-2.5">
@@ -1456,20 +1531,28 @@ const ItemUseSection: React.FC<ItemUseSectionProps> = ({
       <div className="grid grid-cols-2 gap-1.5">
         {player.inventory.map((it) => {
           const itMeta = ITEM_CATALOG[it.id];
+          const isQueuedItem = queuedItemUid === it.uid;
           return (
             <button
               key={it.uid}
               type="button"
               onClick={() => onSelectItem(it.uid)}
-              className={`px-2.5 py-1.5 rounded border text-left text-xs cursor-pointer ${
-                activeItem.uid === it.uid
-                  ? 'bg-amber-500/15 border-amber-400 text-amber-200'
-                  : 'bg-[#19130f] border-white/10 text-slate-200'
+              className={`px-2.5 py-1.5 rounded text-left text-xs cursor-pointer transition-all flex items-center justify-between gap-1 ${
+                isQueuedItem
+                  ? 'bg-amber-500/25 border-2 border-amber-300 ring-2 ring-amber-400/55 shadow-[0_0_12px_rgba(245,158,11,0.4)] text-amber-100 font-semibold'
+                  : activeItem.uid === it.uid
+                    ? 'bg-amber-500/15 border border-amber-400 text-amber-200'
+                    : 'bg-[#19130f] border border-white/10 text-slate-200'
               }`}
             >
-              {itMeta.name}
-              {it.id === 'light_bow' && (
-                <span className="font-mono-num text-amber-300 ml-1">残{it.uses ?? 2}</span>
+              <span>
+                {itMeta.name}
+                {it.id === 'light_bow' && (
+                  <span className="font-mono-num text-amber-300 ml-1">残{it.uses ?? 2}</span>
+                )}
+              </span>
+              {isQueuedItem && (
+                <span className="text-[10px] text-amber-200 shrink-0">選択中</span>
               )}
             </button>
           );
@@ -1480,21 +1563,27 @@ const ItemUseSection: React.FC<ItemUseSectionProps> = ({
 
       {meta.requiresTarget && check.ok && (
         <div className="grid grid-cols-3 gap-1.5">
-          {targets.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              onClick={() => onSelectTarget(p.id)}
-              className={`px-2.5 py-1.5 rounded border text-xs truncate cursor-pointer ${
-                resolvedTargetId === p.id
-                  ? 'bg-amber-500/15 border-amber-400 text-amber-200'
-                  : 'bg-[#19130f] border-white/10 text-slate-300'
-              }`}
-            >
-              {p.name}
-              {p.id === player.id ? '(自)' : ''}
-            </button>
-          ))}
+          {targets.map((p) => {
+            const isQueuedTarget =
+              queuedItemUid === activeItem.uid && queuedTargetId === p.id;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => onSelectTarget(p.id)}
+                className={`px-2.5 py-1.5 rounded text-xs truncate cursor-pointer transition-all ${
+                  isQueuedTarget
+                    ? 'bg-amber-500/25 border-2 border-amber-300 ring-2 ring-amber-400/55 shadow-[0_0_12px_rgba(245,158,11,0.4)] text-amber-100 font-semibold'
+                    : resolvedTargetId === p.id
+                      ? 'bg-amber-500/15 border border-amber-400 text-amber-200'
+                      : 'bg-[#19130f] border border-white/10 text-slate-300'
+                }`}
+              >
+                {p.name}
+                {p.id === player.id ? '(自)' : ''}
+              </button>
+            );
+          })}
         </div>
       )}
 
@@ -1502,7 +1591,11 @@ const ItemUseSection: React.FC<ItemUseSectionProps> = ({
         type="button"
         disabled={disabled || !check.ok || (meta.requiresTarget && !resolvedTargetId)}
         onClick={() => onUse(activeItem.uid, meta.requiresTarget ? resolvedTargetId : undefined)}
-        className="w-full py-2 bg-amber-500 hover:bg-amber-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950 font-semibold text-xs rounded-lg inline-flex items-center justify-center gap-1.5 cursor-pointer"
+        className={`w-full py-2 font-semibold text-xs rounded-lg inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all ${
+          isCurrentChosen
+            ? 'bg-amber-300 text-slate-950 ring-2 ring-amber-200/70 shadow-[0_0_16px_rgba(245,158,11,0.5)]'
+            : 'bg-amber-500 hover:bg-amber-400 disabled:bg-slate-800 disabled:text-slate-500 text-slate-950'
+        }`}
       >
         {activeItem.id === 'super_potion' ? (
           <HeartPulse className="w-3.5 h-3.5" />
@@ -1511,7 +1604,11 @@ const ItemUseSection: React.FC<ItemUseSectionProps> = ({
         ) : (
           <Crosshair className="w-3.5 h-3.5" />
         )}
-        <span>「{meta.name}」を使う</span>
+        <span>
+          {isCurrentChosen
+            ? `「${meta.name}」を選択中（クリックで解除）`
+            : `「${meta.name}」を選択する`}
+        </span>
       </button>
     </div>
   );
@@ -1533,19 +1630,19 @@ const TurnFooterBar: React.FC<TurnFooterBarProps> = ({
   <div className="pt-3 border-t border-white/10 flex items-center justify-between gap-2">
     <div className="text-xs text-slate-300 truncate">
       {hasQueuedAction ? (
-        <span className="text-amber-200">予約済：{queuedLabel}</span>
+        <span className="text-amber-200">選択中：{queuedLabel}（「選択終了」で確定）</span>
       ) : skipOnly ? (
         <span className="text-slate-400">このターンは行動できません</span>
       ) : (
-        <span className="text-slate-400">行動を予約するか、選択終了でパスします</span>
+        <span className="text-slate-400">項目を選ぶと光ります。「選択終了」で確定します</span>
       )}
     </div>
     <button
       type="button"
       onClick={onEndSelection}
-      className={`px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer ${
+      className={`px-4 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-all ${
         hasQueuedAction || skipOnly
-          ? 'bg-amber-500 hover:bg-amber-400 text-slate-950'
+          ? 'bg-amber-400 hover:bg-amber-300 text-slate-950 ring-2 ring-amber-300/60 shadow-[0_0_14px_rgba(245,158,11,0.45)]'
           : 'bg-white/10 hover:bg-white/15 text-white border border-white/15'
       }`}
     >

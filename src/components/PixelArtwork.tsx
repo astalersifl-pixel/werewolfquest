@@ -26,63 +26,113 @@ export const ROLE_PIXEL_IMAGES: Record<Role, string> = {
 
 export const TRAIT_ADDICT_PIXEL_IMAGE = '/src/assets/images/pixel_trait_addict_1795955623942.jpg';
 
-const RoleFallbackPixelSvg: React.FC<{ role: Role }> = ({ role }) => {
+const RolePixelSvg: React.FC<{ role: Role }> = ({ role }) => {
   if (role === 'werewolf') {
+    // Fierce silver-gray werewolf under pale moon with glowing amber eyes & fangs
     return (
       <svg viewBox="0 0 16 16" className="w-full h-full pixel-art" shapeRendering="crispEdges" aria-hidden="true">
         <rect width="16" height="16" fill="#131926" />
-        <rect x="2" y="2" width="3" height="3" fill="#93c5fd" />
-        <rect x="4" y="4" width="2" height="3" fill="#64748b" />
-        <rect x="10" y="4" width="2" height="3" fill="#64748b" />
-        <rect x="4" y="6" width="8" height="7" fill="#94a3b8" />
-        <rect x="5" y="7" width="6" height="5" fill="#cbd5e1" />
-        <rect x="5" y="8" width="2" height="1" fill="#f59e0b" />
-        <rect x="9" y="8" width="2" height="1" fill="#f59e0b" />
-        <rect x="6" y="11" width="4" height="1" fill="#1e293b" />
-        <rect x="6" y="12" width="1" height="1" fill="#f8fafc" />
-        <rect x="9" y="12" width="1" height="1" fill="#f8fafc" />
+        {/* Moon */}
+        <rect x="11" y="1" width="4" height="4" fill="#fef08a" />
+        <rect x="12" y="2" width="2" height="2" fill="#fde047" />
+        {/* Pointed Wolf Ears */}
+        <rect x="3" y="2" width="2" height="3" fill="#475569" />
+        <rect x="4" y="3" width="1" height="2" fill="#94a3b8" />
+        <rect x="10" y="2" width="2" height="3" fill="#475569" />
+        <rect x="10" y="3" width="1" height="2" fill="#94a3b8" />
+        {/* Fur Mane & Head */}
+        <rect x="3" y="5" width="9" height="6" fill="#64748b" />
+        <rect x="4" y="4" width="7" height="6" fill="#94a3b8" />
+        <rect x="5" y="6" width="5" height="4" fill="#cbd5e1" />
+        {/* Glowing Eyes */}
+        <rect x="4" y="6" width="2" height="1" fill="#f59e0b" />
+        <rect x="9" y="6" width="2" height="1" fill="#f59e0b" />
+        <rect x="5" y="6" width="1" height="1" fill="#fef08a" />
+        <rect x="9" y="6" width="1" height="1" fill="#fef08a" />
+        {/* Snout & Fangs */}
+        <rect x="6" y="8" width="3" height="1" fill="#1e293b" />
+        <rect x="5" y="10" width="5" height="2" fill="#1e293b" />
+        <rect x="5" y="10" width="1" height="2" fill="#f8fafc" />
+        <rect x="9" y="10" width="1" height="2" fill="#f8fafc" />
+        {/* Wolf Shoulders & Claws */}
+        <rect x="2" y="12" width="11" height="4" fill="#334155" />
+        <rect x="4" y="12" width="7" height="4" fill="#475569" />
+        <rect x="2" y="14" width="2" height="2" fill="#cbd5e1" />
+        <rect x="11" y="14" width="2" height="2" fill="#cbd5e1" />
       </svg>
     );
   }
   if (role === 'accomplice') {
+    // Hooded dark spy/cultist with gleaming amber eye & concealed hand axe
     return (
       <svg viewBox="0 0 16 16" className="w-full h-full pixel-art" shapeRendering="crispEdges" aria-hidden="true">
         <rect width="16" height="16" fill="#1b1116" />
-        <rect x="4" y="2" width="8" height="3" fill="#334155" />
-        <rect x="3" y="4" width="10" height="9" fill="#1e293b" />
-        <rect x="5" y="5" width="6" height="5" fill="#0f172a" />
-        <rect x="6" y="7" width="1" height="1" fill="#f59e0b" />
-        <rect x="9" y="7" width="1" height="1" fill="#f59e0b" />
-        <rect x="11" y="9" width="2" height="4" fill="#94a3b8" />
-        <rect x="11" y="13" width="2" height="2" fill="#b45309" />
+        {/* Hood */}
+        <rect x="4" y="2" width="7" height="2" fill="#7f1d1d" />
+        <rect x="3" y="4" width="9" height="4" fill="#991b1b" />
+        <rect x="4" y="5" width="7" height="4" fill="#1e1b2e" />
+        {/* Mask & Glinting Eye */}
+        <rect x="5" y="6" width="5" height="3" fill="#0f172a" />
+        <rect x="6" y="7" width="1" height="1" fill="#fbbf24" />
+        <rect x="9" y="7" width="1" height="1" fill="#fbbf24" />
+        {/* Cloak */}
+        <rect x="2" y="9" width="10" height="7" fill="#450a0a" />
+        <rect x="4" y="10" width="6" height="6" fill="#7f1d1d" />
+        {/* Concealed Axe */}
+        <rect x="12" y="6" width="3" height="3" fill="#cbd5e1" />
+        <rect x="13" y="7" width="2" height="1" fill="#f8fafc" />
+        <rect x="12" y="9" width="1" height="6" fill="#92400e" />
       </svg>
     );
   }
   if (role === 'vampire') {
+    // Aristocratic pale vampire with crimson cape collar, fangs & bat accent
     return (
       <svg viewBox="0 0 16 16" className="w-full h-full pixel-art" shapeRendering="crispEdges" aria-hidden="true">
         <rect width="16" height="16" fill="#160f22" />
-        <rect x="2" y="2" width="3" height="3" fill="#dc2626" />
-        <rect x="4" y="4" width="8" height="3" fill="#e2e8f0" />
-        <rect x="5" y="6" width="6" height="5" fill="#f1f5f9" />
-        <rect x="6" y="7" width="1" height="1" fill="#ef4444" />
-        <rect x="9" y="7" width="1" height="1" fill="#ef4444" />
-        <rect x="3" y="8" width="2" height="5" fill="#7f1d1d" />
-        <rect x="11" y="8" width="2" height="5" fill="#7f1d1d" />
-        <rect x="5" y="11" width="6" height="4" fill="#991b1b" />
+        {/* Small Bat Silhouette */}
+        <rect x="1" y="2" width="1" height="1" fill="#c084fc" />
+        <rect x="2" y="3" width="2" height="1" fill="#a855f7" />
+        <rect x="4" y="2" width="1" height="1" fill="#c084fc" />
+        {/* Slicked Dark Hair */}
+        <rect x="5" y="2" width="6" height="2" fill="#1e1b4b" />
+        <rect x="4" y="3" width="8" height="2" fill="#312e81" />
+        {/* Pale Face & Crimson Eyes */}
+        <rect x="5" y="5" width="6" height="5" fill="#f1f5f9" />
+        <rect x="6" y="6" width="1" height="1" fill="#ef4444" />
+        <rect x="9" y="6" width="1" height="1" fill="#ef4444" />
+        <rect x="6" y="9" width="1" height="1" fill="#ffffff" />
+        <rect x="9" y="9" width="1" height="1" fill="#ffffff" />
+        {/* High Cape Collar */}
+        <rect x="2" y="7" width="2" height="5" fill="#991b1b" />
+        <rect x="12" y="7" width="2" height="5" fill="#991b1b" />
+        <rect x="3" y="10" width="10" height="6" fill="#7f1d1d" />
+        <rect x="6" y="10" width="4" height="6" fill="#1e1b4b" />
+        <rect x="7" y="11" width="2" height="2" fill="#dc2626" />
       </svg>
     );
   }
+  // Adventurer: classic RPG hero in green tunic, brown hair, lantern/sword crest
   return (
     <svg viewBox="0 0 16 16" className="w-full h-full pixel-art" shapeRendering="crispEdges" aria-hidden="true">
       <rect width="16" height="16" fill="#141c24" />
-      <rect x="5" y="2" width="6" height="3" fill="#92400e" />
-      <rect x="5" y="5" width="6" height="4" fill="#fdba74" />
+      {/* Hair */}
+      <rect x="5" y="2" width="6" height="2" fill="#b45309" />
+      <rect x="4" y="3" width="8" height="2" fill="#92400e" />
+      {/* Face */}
+      <rect x="5" y="5" width="6" height="4" fill="#fed7aa" />
       <rect x="6" y="6" width="1" height="1" fill="#1e293b" />
       <rect x="9" y="6" width="1" height="1" fill="#1e293b" />
-      <rect x="3" y="8" width="10" height="6" fill="#15803d" />
-      <rect x="5" y="9" width="6" height="5" fill="#78350f" />
-      <rect x="11" y="9" width="3" height="3" fill="#f59e0b" />
+      <rect x="7" y="8" width="2" height="1" fill="#ea580c" />
+      {/* Tunic & Armor */}
+      <rect x="3" y="9" width="10" height="7" fill="#15803d" />
+      <rect x="5" y="9" width="6" height="7" fill="#166534" />
+      <rect x="4" y="10" width="2" height="2" fill="#94a3b8" />
+      <rect x="7" y="11" width="2" height="2" fill="#f59e0b" />
+      {/* Torch / Sword */}
+      <rect x="13" y="4" width="1" height="7" fill="#e2e8f0" />
+      <rect x="12" y="11" width="3" height="1" fill="#f59e0b" />
+      <rect x="13" y="12" width="1" height="3" fill="#78350f" />
     </svg>
   );
 };
@@ -90,28 +140,35 @@ const RoleFallbackPixelSvg: React.FC<{ role: Role }> = ({ role }) => {
 export const TraitPixelSvg: React.FC<{ trait: AdventurerTrait }> = ({ trait }) => {
   switch (trait) {
     case 'demon_possessed':
-      // Horns, glowing red eyes & purple aura
+      // Wolf-possessed (狼憑き): wolf ears, shadowy wolf-pelt cowl, glowing crimson wolf eyes & fangs
       return (
         <svg viewBox="0 0 16 16" className="w-full h-full pixel-art" shapeRendering="crispEdges" aria-hidden="true">
-          <rect width="16" height="16" fill="#1b1024" />
-          <rect x="1" y="2" width="1" height="1" fill="#a855f7" />
-          <rect x="14" y="3" width="1" height="1" fill="#a855f7" />
-          {/* Horns */}
-          <rect x="3" y="2" width="2" height="2" fill="#dc2626" />
-          <rect x="4" y="4" width="2" height="2" fill="#991b1b" />
-          <rect x="11" y="2" width="2" height="2" fill="#dc2626" />
-          <rect x="10" y="4" width="2" height="2" fill="#991b1b" />
-          {/* Hood / Face */}
-          <rect x="5" y="4" width="6" height="2" fill="#312e81" />
-          <rect x="4" y="6" width="8" height="5" fill="#1e1b4b" />
-          {/* Glowing Eyes */}
-          <rect x="5" y="8" width="2" height="1" fill="#ef4444" />
-          <rect x="9" y="8" width="2" height="1" fill="#ef4444" />
-          <rect x="6" y="8" width="1" height="1" fill="#fca5a5" />
-          <rect x="10" y="8" width="1" height="1" fill="#fca5a5" />
-          {/* Cloak */}
-          <rect x="3" y="11" width="10" height="4" fill="#4c1d95" />
-          <rect x="6" y="11" width="4" height="4" fill="#7f1d1d" />
+          <rect width="16" height="16" fill="#18121e" />
+          {/* Wolf Aura Sparks */}
+          <rect x="1" y="3" width="1" height="1" fill="#ef4444" />
+          <rect x="14" y="2" width="1" height="1" fill="#a855f7" />
+          {/* Pointed Wolf Ears */}
+          <rect x="3" y="1" width="2" height="3" fill="#475569" />
+          <rect x="4" y="2" width="1" height="2" fill="#94a3b8" />
+          <rect x="11" y="1" width="2" height="3" fill="#475569" />
+          <rect x="11" y="2" width="1" height="2" fill="#94a3b8" />
+          {/* Wolf Hood / Fur */}
+          <rect x="3" y="4" width="10" height="6" fill="#64748b" />
+          <rect x="4" y="4" width="8" height="3" fill="#94a3b8" />
+          {/* Shadowy Face & Glowing Wolf Eyes */}
+          <rect x="5" y="6" width="6" height="4" fill="#1e293b" />
+          <rect x="5" y="7" width="2" height="1" fill="#ef4444" />
+          <rect x="9" y="7" width="2" height="1" fill="#ef4444" />
+          <rect x="6" y="7" width="1" height="1" fill="#fde047" />
+          <rect x="9" y="7" width="1" height="1" fill="#fde047" />
+          {/* Wolf Snout & Fangs */}
+          <rect x="6" y="9" width="4" height="2" fill="#334155" />
+          <rect x="6" y="10" width="1" height="1" fill="#f8fafc" />
+          <rect x="9" y="10" width="1" height="1" fill="#f8fafc" />
+          {/* Pelt Cloak */}
+          <rect x="3" y="11" width="10" height="5" fill="#475569" />
+          <rect x="5" y="11" width="6" height="5" fill="#7f1d1d" />
+          <rect x="7" y="12" width="2" height="3" fill="#991b1b" />
         </svg>
       );
     case 'good_person':
@@ -232,27 +289,15 @@ export const RoleArtwork: React.FC<RoleArtworkProps> = ({
   role,
   sizeClass = 'w-12 h-12',
   className = '',
-}) => {
-  const [err, setErr] = useState(false);
-
-  return (
-    <div
-      className={`${sizeClass} rounded-lg overflow-hidden bg-[#19130f] border-2 border-amber-100/20 pixel-frame shrink-0 ${className}`}
-    >
-      {!err ? (
-        <img
-          src={ROLE_PIXEL_IMAGES[role]}
-          alt={ROLE_LABELS[role]}
-          referrerPolicy="no-referrer"
-          onError={() => setErr(true)}
-          className="w-full h-full object-cover pixel-art"
-        />
-      ) : (
-        <RoleFallbackPixelSvg role={role} />
-      )}
-    </div>
-  );
-};
+}) => (
+  <div
+    className={`${sizeClass} rounded-lg overflow-hidden bg-[#19130f] border-2 border-amber-100/20 pixel-frame shrink-0 ${className}`}
+    title={ROLE_LABELS[role]}
+    aria-label={ROLE_LABELS[role]}
+  >
+    <RolePixelSvg role={role} />
+  </div>
+);
 
 interface TraitArtworkProps {
   trait: AdventurerTrait;
@@ -264,36 +309,23 @@ export const TraitArtwork: React.FC<TraitArtworkProps> = ({
   trait,
   sizeClass = 'w-10 h-10',
   className = '',
-}) => {
-  const [err, setErr] = useState(false);
-
-  return (
-    <div
-      className={`${sizeClass} rounded-lg overflow-hidden bg-[#19130f] border-2 shrink-0 pixel-frame ${
-        trait === 'addict'
-          ? 'border-fuchsia-400/70'
-          : trait === 'fallen_dark' || trait === 'demon_possessed'
-            ? 'border-red-400/50'
-            : trait === 'elder'
-              ? 'border-sky-300/50'
-              : 'border-amber-300/45'
-      } ${className}`}
-      title={`特性：${TRAIT_LABELS[trait]}`}
-    >
-      {trait === 'addict' && !err ? (
-        <img
-          src={TRAIT_ADDICT_PIXEL_IMAGE}
-          alt={TRAIT_LABELS[trait]}
-          referrerPolicy="no-referrer"
-          onError={() => setErr(true)}
-          className="w-full h-full object-cover pixel-art"
-        />
-      ) : (
-        <TraitPixelSvg trait={trait} />
-      )}
-    </div>
-  );
-};
+}) => (
+  <div
+    className={`${sizeClass} rounded-lg overflow-hidden bg-[#19130f] border-2 shrink-0 pixel-frame ${
+      trait === 'addict'
+        ? 'border-fuchsia-400/70'
+        : trait === 'fallen_dark' || trait === 'demon_possessed'
+          ? 'border-red-400/50'
+          : trait === 'elder'
+            ? 'border-sky-300/50'
+            : 'border-amber-300/45'
+    } ${className}`}
+    title={`特性：${TRAIT_LABELS[trait]}`}
+    aria-label={`特性：${TRAIT_LABELS[trait]}`}
+  >
+    <TraitPixelSvg trait={trait} />
+  </div>
+);
 
 interface SceneBackdropProps {
   src: string;

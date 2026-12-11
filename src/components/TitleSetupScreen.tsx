@@ -156,10 +156,14 @@ export const TitleSetupScreen: React.FC<TitleSetupScreenProps> = ({
   };
 
   const toggleTrait = (key: StartingTrait) => {
-    setTraitConfig((prev) => ({
-      ...prev,
-      [key]: { ...prev[key], enabled: !prev[key].enabled },
-    }));
+    setTraitConfig((prev) => {
+      const nextEnabled = !prev[key].enabled;
+      const nextWeight = nextEnabled && prev[key].weight === 0 ? 10 : prev[key].weight;
+      return {
+        ...prev,
+        [key]: { enabled: nextEnabled, weight: nextWeight },
+      };
+    });
   };
 
   const setTraitWeight = (key: StartingTrait, raw: string) => {

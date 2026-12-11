@@ -36,11 +36,11 @@ export interface TraitOption {
 export type TraitConfig = Record<StartingTrait, TraitOption>;
 
 export const DEFAULT_TRAIT_CONFIG: TraitConfig = {
-  normal: { enabled: true, weight: 70 },
-  demon_possessed: { enabled: true, weight: 10 },
-  good_person: { enabled: true, weight: 10 },
-  fallen_dark: { enabled: true, weight: 5 },
-  addict: { enabled: true, weight: 5 },
+  normal: { enabled: true, weight: 80 },
+  demon_possessed: { enabled: true, weight: 20 },
+  good_person: { enabled: false, weight: 0 },
+  fallen_dark: { enabled: false, weight: 0 },
+  addict: { enabled: false, weight: 0 },
 };
 
 export interface PendingIntel {

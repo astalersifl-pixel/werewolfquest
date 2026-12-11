@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { Coins, HandHeart } from 'lucide-react';
 import { Player } from '../types/game';
-import { ConfirmModal } from './ConfirmModal';
 
 interface GoodPersonSetupScreenProps {
   giver: Player;
@@ -16,9 +15,6 @@ export const GoodPersonSetupScreen: React.FC<GoodPersonSetupScreenProps> = ({
 }) => {
   const candidates = players.filter((p) => p.id !== giver.id);
   const [selectedId, setSelectedId] = useState<string>(candidates[0]?.id ?? '');
-  const [confirmOpen, setConfirmOpen] = useState(false);
-
-  const selectedPlayer = candidates.find((p) => p.id === selectedId);
 
   return (
     <div className="min-h-screen bg-[#1e1713] text-[#f5efe8] flex items-center justify-center p-6">
@@ -28,7 +24,7 @@ export const GoodPersonSetupScreen: React.FC<GoodPersonSetupScreenProps> = ({
             <HandHeart className="w-5 h-5 text-amber-300" />
           </div>
           <div>
-            <div className="text-xs text-amber-300">冒険者特性 · お人よし (10%)</div>
+            <div className="text-xs text-amber-300">冒険者特性 · お人よし</div>
             <h2 className="font-display text-xl font-bold text-white">
               {giver.name} さん：1ドルを渡す相手を選択
             </h2>
@@ -45,9 +41,9 @@ export const GoodPersonSetupScreen: React.FC<GoodPersonSetupScreenProps> = ({
               key={p.id}
               type="button"
               onClick={() => setSelectedId(p.id)}
-              className={`px-4 py-3 rounded-lg border text-left text-sm font-medium transition-colors cursor-pointer ${
+              className={`px-4 py-3 rounded-lg border-2 text-left text-sm font-medium transition-all cursor-pointer ${
                 selectedId === p.id
-                  ? 'bg-amber-500/15 border-amber-400 text-amber-200'
+                  ? 'bg-amber-500/25 border-amber-400 text-amber-100 ring-2 ring-amber-400/50 shadow-[0_0_14px_rgba(245,158,11,0.35)]'
                   : 'bg-[#19130f] border-amber-200/15 text-stone-200 hover:border-amber-200/30'
               }`}
             >
@@ -59,27 +55,15 @@ export const GoodPersonSetupScreen: React.FC<GoodPersonSetupScreenProps> = ({
         <button
           type="button"
           disabled={!selectedId}
-          onClick={() => setConfirmOpen(true)}
+          onClick={() => {
+            if (selectedId) onConfirmGift(giver.id, selectedId);
+          }}
           className="w-full py-3 px-6 bg-amber-500 hover:bg-amber-400 disabled:bg-slate-700 text-slate-950 font-semibold rounded-lg inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
         >
           <Coins className="w-4 h-4" />
           <span>1ドルを渡してゲームを始める</span>
         </button>
       </div>
-
-      <ConfirmModal
-        open={confirmOpen}
-        title="贈与先の確認"
-        description={`${selectedPlayer?.name ?? '選択したプレイヤー'} さんに 1ドル を渡します。よろしいですか？`}
-        confirmLabel="渡して決定"
-        onCancel={() => setConfirmOpen(false)}
-        onConfirm={() => {
-          setConfirmOpen(false);
-          if (selectedId) {
-            onConfirmGift(giver.id, selectedId);
-          }
-        }}
-      />
     </div>
   );
 };

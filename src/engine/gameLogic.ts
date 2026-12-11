@@ -449,6 +449,7 @@ export function performInformant(
   const phaseLabel = getPhaseLabel(next.phase, next.nightTurn);
 
   if (action === 'accomplice_eye') {
+    if (player.role !== 'accomplice') return state;
     const otherAliveWolves = next.players.filter(
       (p) => p.role === 'werewolf' && p.alive && p.id !== player.id
     );
@@ -814,7 +815,7 @@ export function validateQueuedAction(
       const cost = getInformantCost(player, action.infType, state.phase, state.nightTurn);
       if (player.money < cost) return false;
       if (action.infType === 'accomplice_eye') {
-        return state.players.some((p) => p.role === 'werewolf');
+        return player.role === 'accomplice' && state.players.some((p) => p.role === 'werewolf');
       }
       const target = state.players.find((p) => p.id === action.targetId);
       if (!target || target.id === player.id) return false;

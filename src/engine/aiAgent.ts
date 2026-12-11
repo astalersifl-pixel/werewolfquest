@@ -258,7 +258,7 @@ export function decideCpuAction(state: GameState, cpu: Player): QueuedAction {
     }
   }
 
-  if (cpu.money >= 2 && cpu.role !== 'werewolf' && Math.random() < 0.3) {
+  if (cpu.money >= 2 && cpu.role === 'accomplice' && Math.random() < 0.45) {
     return { kind: 'informant', infType: 'accomplice_eye' };
   }
 
