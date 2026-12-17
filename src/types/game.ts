@@ -99,11 +99,40 @@ export interface RoleConfig {
   vampire: number;
 }
 
+export type InformantActionType = 'investigate' | 'accomplice_eye' | 'grave_rob';
+
+export interface PriceConfig {
+  items: Record<ItemId, number>;
+  informant: Record<InformantActionType, number>;
+}
+
+export const DEFAULT_PRICE_CONFIG: PriceConfig = {
+  items: {
+    hand_axe: 3,
+    light_bow: 3,
+    smoke_bomb: 2,
+    super_potion: 2,
+    holy_cross: 2,
+  },
+  informant: {
+    investigate: 5,
+    accomplice_eye: 2,
+    grave_rob: 3,
+  },
+};
+
+export const INFORMANT_LABELS: Record<InformantActionType, string> = {
+  investigate: '情報収集',
+  accomplice_eye: '共犯者の目',
+  grave_rob: '墓荒らし',
+};
+
 export interface GameSettings {
   mode: GameMode;
   playerNames: string[];
   roles: RoleConfig;
   traitConfig: TraitConfig;
+  priceConfig?: PriceConfig;
   startPhase: PhaseType;
   dayDurationSec?: number;
 }
@@ -177,6 +206,7 @@ export interface OnlineRoomLobby {
   maxPlayers: number;
   roles: RoleConfig;
   traitConfig: TraitConfig;
+  priceConfig?: PriceConfig;
   startPhase: PhaseType;
   dayDurationSec?: number;
   players: LobbyPlayer[];

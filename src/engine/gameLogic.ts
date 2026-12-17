@@ -1,4 +1,5 @@
 import {
+  DEFAULT_PRICE_CONFIG,
   DEFAULT_TRAIT_CONFIG,
   ITEM_CATALOG,
   ROLE_LABELS,
@@ -7,11 +8,13 @@ import {
   type AdventurerTrait,
   type GameSettings,
   type GameState,
+  type InformantActionType,
   type IntelRecord,
   type ItemId,
   type LogEntry,
   type PhaseType,
   type Player,
+  type PriceConfig,
   type QueuedAction,
   type Role,
   type StartingTrait,
@@ -92,11 +95,20 @@ export function isElderRestrictedNightTurn(
   );
 }
 
+export function getItemPrice(itemId: ItemId, priceConfig?: PriceConfig): number {
+  const configured = priceConfig?.items?.[itemId];
+  if (typeof configured === 'number' && Number.isFinite(configured)) {
+    return Math.max(0, Math.min(99, Math.round(configured)));
+  }
+  return ITEM_CATALOG[itemId].price;
+}
+
 export function getInformantCost(
   player: Player,
-  action: 'investigate' | 'accomplice_eye' | 'grave_rob',
+  action: InformantActionType,
   phase: PhaseType,
-  nightTurn: 1 | 2 | 3
+  nightTurn: 1 | 2 | 3,
+  priceConfig?: PriceConfig
 ): number {
   if (
     player.role === 'adventurer' &&
@@ -106,7 +118,11 @@ export function getInformantCost(
   ) {
     return 0;
   }
-  return action === 'investigate' ? 5 : action === 'grave_rob' ? 3 : 2;
+  const configured = priceConfig?.informant?.[action];
+  if (typeof configured === 'number' && Number.isFinite(configured)) {
+    return Math.max(0, Math.min(99, Math.round(configured)));
+  }
+  return DEFAULT_PRICE_CONFIG.informant[action];
 }
 
 export function createInitialGameState(
@@ -354,13 +370,17 @@ export function evaluateVictory(players: Player[]): WinnerInfo | null {
   return null;
 }
 
-export function canBuyItem(player: Player, itemId: ItemId): { ok: boolean; reason?: string } {
-  const meta = ITEM_CATALOG[itemId];
+export function canBuyItem(
+  player: Player,
+  itemId: ItemId,
+  priceConfig?: PriceConfig
+): { ok: boolean; reason?: string } {
+  const price = getItemPrice(itemId, priceConfig);
   if (player.role === 'adventurer' && player.trait === 'addict' && itemId === 'light_bow') {
     return { ok: false, reason: '中毒者は光の弓矢を購入できません' };
   }
-  if (player.money < meta.price) {
-    return { ok: false, reason: `所持金が不足しています（必要: ${meta.price}ドル）` };
+  if (player.money < price) {
+    return { ok: false, reason: `所持金が不足しています（必要: ${price}ドル）` };
   }
   if (itemId === 'hand_axe' && player.role !== 'werewolf' && player.role !== 'accomplice') {
     return { ok: false, reason: '手斧は人狼と共犯者のみ購入できます' };
@@ -388,11 +408,13 @@ export function performBuyItem(state: GameState, playerId: string, itemId: ItemI
   if (!player || !player.alive) return state;
   if (isElderRestrictedNightTurn(player, next.phase, next.nightTurn)) return state;
 
-  const check = canBuyItem(player, itemId);
+  const priceConfig = next.settings.priceConfig;
+  const check = canBuyItem(player, itemId, priceConfig);
   if (!check.ok) return state;
 
   const meta = ITEM_CATALOG[itemId];
-  player.money -= meta.price;
+  const price = getItemPrice(itemId, priceConfig);
+  player.money -= price;
 
   if (itemId === 'super_potion') {
     const wasWounded = player.wounded;
@@ -412,7 +434,7 @@ export function performBuyItem(state: GameState, playerId: string, itemId: ItemI
     uses: itemId === 'light_bow' ? 2 : undefined,
   });
 
-  player.privateNotices.push(`夜店で「${meta.name}」を ${meta.price}ドル で購入した。`);
+  player.privateNotices.push(`夜店で「${meta.name}」を ${price}ドル で購入した。`);
   next.actionUsedThisTurn = true;
   next.lastActionSummary = `夜店で「${meta.name}」を購入しました。`;
   return next;
@@ -443,7 +465,13 @@ export function performInformant(
   if (!player || !player.alive) return state;
   if (isElderRestrictedNightTurn(player, next.phase, next.nightTurn)) return state;
 
-  const cost = getInformantCost(player, action, next.phase, next.nightTurn);
+  const cost = getInformantCost(
+    player,
+    action,
+    next.phase,
+    next.nightTurn,
+    next.settings.priceConfig
+  );
   if (player.money < cost) return state;
 
   const phaseLabel = getPhaseLabel(next.phase, next.nightTurn);
@@ -762,9 +790,10 @@ export function describeQueuedAction(
       return `仕事（カード ${action.cardIndex + 1}）`;
     case 'buyItem': {
       const meta = ITEM_CATALOG[action.itemId];
+      const price = getItemPrice(action.itemId, state.settings.priceConfig);
       return action.itemId === 'super_potion'
-        ? `夜店で「${meta.name}」（${meta.price}ドル）を購入・即発動`
-        : `夜店で「${meta.name}」（${meta.price}ドル）を購入`;
+        ? `夜店で「${meta.name}」（${price}ドル）を購入・即発動`
+        : `夜店で「${meta.name}」（${price}ドル）を購入`;
     }
     case 'informant': {
       if (action.infType === 'accomplice_eye') {
@@ -809,10 +838,16 @@ export function validateQueuedAction(
       return Number.isInteger(action.cardIndex) && action.cardIndex >= 0 && action.cardIndex < 3;
     }
     if (action.kind === 'buyItem') {
-      return canBuyItem(player, action.itemId).ok;
+      return canBuyItem(player, action.itemId, state.settings.priceConfig).ok;
     }
     if (action.kind === 'informant') {
-      const cost = getInformantCost(player, action.infType, state.phase, state.nightTurn);
+      const cost = getInformantCost(
+        player,
+        action.infType,
+        state.phase,
+        state.nightTurn,
+        state.settings.priceConfig
+      );
       if (player.money < cost) return false;
       if (action.infType === 'accomplice_eye') {
         return player.role === 'accomplice' && state.players.some((p) => p.role === 'werewolf');

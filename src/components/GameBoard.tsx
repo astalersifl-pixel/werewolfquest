@@ -40,6 +40,7 @@ import {
   canUseItem,
   describeQueuedAction,
   getInformantCost,
+  getItemPrice,
   getPhaseLabel,
   getShuffledWorkCards,
   isElderRestrictedNightTurn,
@@ -875,7 +876,9 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                           {nightTab === 'shop' && (
                             <div className="space-y-1.5">
                               {Object.values(ITEM_CATALOG).map((item) => {
-                                const check = canBuyItem(perspectivePlayer, item.id);
+                                const priceConfig = state.settings.priceConfig;
+                                const price = getItemPrice(item.id, priceConfig);
+                                const check = canBuyItem(perspectivePlayer, item.id, priceConfig);
                                 const isBlockedByTrait =
                                   perspectivePlayer.role === 'adventurer' &&
                                   perspectivePlayer.trait === 'addict' &&
@@ -896,7 +899,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                                       <div className="text-xs font-semibold text-white">
                                         {item.name}
                                         <span className="font-mono-num text-amber-300 ml-2">
-                                          {item.price}ドル
+                                          {price}ドル
                                         </span>
                                         <span className="text-slate-400 font-normal ml-2">
                                           {item.summary}
@@ -941,7 +944,8 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                                     perspectivePlayer,
                                     opt.id,
                                     state.phase,
-                                    state.nightTurn
+                                    state.nightTurn,
+                                    state.settings.priceConfig
                                   );
                                   const isRoleRestricted =
                                     opt.id === 'accomplice_eye' &&
@@ -1039,7 +1043,8 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                                       perspectivePlayer,
                                       informantMode,
                                       state.phase,
-                                      state.nightTurn
+                                      state.nightTurn,
+                                      state.settings.priceConfig
                                     );
                                     const canPay =
                                       perspectivePlayer.money >= cost &&

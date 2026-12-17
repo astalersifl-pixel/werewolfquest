@@ -3,6 +3,7 @@ import {
   addChatMessage,
   canBuyItem,
   canUseItem,
+  getInformantCost,
   getShuffledWorkCards,
   isElderRestrictedNightTurn,
 } from './gameLogic.ts';
@@ -165,8 +166,10 @@ export function decideCpuAction(state: GameState, cpu: Player): QueuedAction {
   }
 
   // NIGHT TURN: Use item, Buy item, Informant, or Work
+  const priceConfig = state.settings.priceConfig;
+
   // 1. Buy Super Potion immediately if wounded (activates on purchase)
-  if (cpu.wounded && cpu.money >= 2 && canBuyItem(cpu, 'super_potion').ok) {
+  if (cpu.wounded && canBuyItem(cpu, 'super_potion', priceConfig).ok) {
     return { kind: 'buyItem', itemId: 'super_potion' };
   }
 
@@ -178,7 +181,7 @@ export function decideCpuAction(state: GameState, cpu: Player): QueuedAction {
       const target = pickRandom(nonWolves);
       if (target) return { kind: 'useItem', itemUid: axe.uid, targetId: target.id };
     }
-    if (!axe && cpu.money >= 3 && canBuyItem(cpu, 'hand_axe').ok) {
+    if (!axe && canBuyItem(cpu, 'hand_axe', priceConfig).ok) {
       return { kind: 'buyItem', itemId: 'hand_axe' };
     }
   }
@@ -186,7 +189,7 @@ export function decideCpuAction(state: GameState, cpu: Player): QueuedAction {
   // 3. Accomplice buys hand axe to give to a werewolf later
   if (cpu.role === 'accomplice') {
     const hasAxe = cpu.inventory.some((it) => it.id === 'hand_axe');
-    if (!hasAxe && cpu.money >= 3 && Math.random() < 0.7) {
+    if (!hasAxe && canBuyItem(cpu, 'hand_axe', priceConfig).ok && Math.random() < 0.7) {
       return { kind: 'buyItem', itemId: 'hand_axe' };
     }
   }
@@ -238,7 +241,19 @@ export function decideCpuAction(state: GameState, cpu: Player): QueuedAction {
   }
 
   // 6. Adventurer / Vampire Informant & Shop decisions
-  if (cpu.role === 'adventurer' && cpu.money >= 5 && others.length > 0 && Math.random() < 0.65) {
+  const investigateCost = getInformantCost(
+    cpu,
+    'investigate',
+    state.phase,
+    state.nightTurn,
+    priceConfig
+  );
+  if (
+    cpu.role === 'adventurer' &&
+    cpu.money >= investigateCost &&
+    others.length > 0 &&
+    Math.random() < 0.65
+  ) {
     const uninvestigated = others.filter(
       (o) => !cpu.intelHistory.some((h) => h.targetId === o.id && h.type === 'investigate')
     );
@@ -248,26 +263,50 @@ export function decideCpuAction(state: GameState, cpu: Player): QueuedAction {
     }
   }
 
-  if (cpu.money >= 3 && Math.random() < 0.6) {
-    if (deadOthers.length > 0 && cpu.role === 'adventurer' && Math.random() < 0.35) {
-      const deadTarget = pickRandom(deadOthers);
-      if (deadTarget) return { kind: 'informant', infType: 'grave_rob', targetId: deadTarget.id };
-    }
-    if (canBuyItem(cpu, 'light_bow').ok) {
-      return { kind: 'buyItem', itemId: 'light_bow' };
-    }
+  const graveRobCost = getInformantCost(
+    cpu,
+    'grave_rob',
+    state.phase,
+    state.nightTurn,
+    priceConfig
+  );
+  if (
+    deadOthers.length > 0 &&
+    cpu.role === 'adventurer' &&
+    cpu.money >= graveRobCost &&
+    Math.random() < 0.35
+  ) {
+    const deadTarget = pickRandom(deadOthers);
+    if (deadTarget) return { kind: 'informant', infType: 'grave_rob', targetId: deadTarget.id };
   }
 
-  if (cpu.money >= 2 && cpu.role === 'accomplice' && Math.random() < 0.45) {
+  if (canBuyItem(cpu, 'light_bow', priceConfig).ok && Math.random() < 0.6) {
+    return { kind: 'buyItem', itemId: 'light_bow' };
+  }
+
+  const accompliceEyeCost = getInformantCost(
+    cpu,
+    'accomplice_eye',
+    state.phase,
+    state.nightTurn,
+    priceConfig
+  );
+  if (cpu.money >= accompliceEyeCost && cpu.role === 'accomplice' && Math.random() < 0.45) {
     return { kind: 'informant', infType: 'accomplice_eye' };
   }
 
-  if (cpu.money >= 2 && Math.random() < 0.35) {
-    const choice: ItemId =
+  if (Math.random() < 0.35) {
+    const preferred: ItemId =
       cpu.role === 'adventurer' && state.cycle >= 2 && Math.random() < 0.5
         ? 'holy_cross'
         : 'smoke_bomb';
-    return { kind: 'buyItem', itemId: choice };
+    const fallback: ItemId = preferred === 'holy_cross' ? 'smoke_bomb' : 'holy_cross';
+    if (canBuyItem(cpu, preferred, priceConfig).ok) {
+      return { kind: 'buyItem', itemId: preferred };
+    }
+    if (canBuyItem(cpu, fallback, priceConfig).ok) {
+      return { kind: 'buyItem', itemId: fallback };
+    }
   }
 
   // 7. Default: Work (pick 1 of 3 shuffled cards) unless elder

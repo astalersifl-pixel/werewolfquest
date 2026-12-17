@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  DEFAULT_PRICE_CONFIG,
   DEFAULT_TRAIT_CONFIG,
   GameSettings,
   GameState,
   ItemId,
   OnlineRoomLobby,
   PhaseType,
+  PriceConfig,
   RoleConfig,
   TraitConfig,
   VoicePeerInfo,
@@ -46,6 +48,7 @@ const INITIAL_SETTINGS: GameSettings = {
     vampire: 1,
   },
   traitConfig: DEFAULT_TRAIT_CONFIG,
+  priceConfig: DEFAULT_PRICE_CONFIG,
   startPhase: 'NIGHT',
   dayDurationSec: 90,
 };
@@ -310,6 +313,7 @@ export default function App() {
     maxPlayers: number;
     roles: RoleConfig;
     traitConfig: TraitConfig;
+    priceConfig: PriceConfig;
     startPhase: PhaseType;
     dayDurationSec: number;
   }) => {
@@ -319,6 +323,7 @@ export default function App() {
       mode: 'online',
       roles: params.roles,
       traitConfig: params.traitConfig,
+      priceConfig: params.priceConfig,
       startPhase: params.startPhase,
       dayDurationSec: params.dayDurationSec,
     }));
@@ -487,7 +492,11 @@ export default function App() {
           onLeaveRoom={handleLeaveOnline}
           onOpenRules={() => setRulesOpen(true)}
         />
-        <RulesModal open={rulesOpen} onClose={() => setRulesOpen(false)} />
+        <RulesModal
+          open={rulesOpen}
+          priceConfig={onlineLobby.priceConfig ?? settings.priceConfig}
+          onClose={() => setRulesOpen(false)}
+        />
       </>
     );
   }
@@ -502,9 +511,16 @@ export default function App() {
           onStartLocalGame={handleStartLocalGame}
           onCreateOnlineRoom={handleCreateOnlineRoom}
           onJoinOnlineRoom={handleJoinOnlineRoom}
+          onPriceConfigChange={(priceConfig) =>
+            setSettings((prev) => ({ ...prev, priceConfig }))
+          }
           onOpenRules={() => setRulesOpen(true)}
         />
-        <RulesModal open={rulesOpen} onClose={() => setRulesOpen(false)} />
+        <RulesModal
+          open={rulesOpen}
+          priceConfig={settings.priceConfig}
+          onClose={() => setRulesOpen(false)}
+        />
       </>
     );
   }
@@ -719,7 +735,11 @@ export default function App() {
         }}
         onFastForwardEnd={handleFastForwardEnd}
       />
-      <RulesModal open={rulesOpen} onClose={() => setRulesOpen(false)} />
+      <RulesModal
+        open={rulesOpen}
+        priceConfig={gameState.settings.priceConfig}
+        onClose={() => setRulesOpen(false)}
+      />
       <DramaticOverlay cue={dramaticCue} onDismiss={handleDismissCue} />
     </>
   );

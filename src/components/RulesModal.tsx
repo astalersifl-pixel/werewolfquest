@@ -1,23 +1,29 @@
 import React, { useState } from 'react';
 import { X } from 'lucide-react';
 import {
+  DEFAULT_PRICE_CONFIG,
   ITEM_CATALOG,
+  PriceConfig,
   ROLE_DESCRIPTIONS,
   ROLE_LABELS,
   TRAIT_DESCRIPTIONS,
   TRAIT_LABELS,
 } from '../types/game';
+import { getItemPrice } from '../engine/gameLogic';
 import { RoleArtwork, TraitArtwork } from './PixelArtwork';
 
 interface RulesModalProps {
   open: boolean;
+  priceConfig?: PriceConfig;
   onClose: () => void;
 }
 
-export const RulesModal: React.FC<RulesModalProps> = ({ open, onClose }) => {
+export const RulesModal: React.FC<RulesModalProps> = ({ open, priceConfig, onClose }) => {
   const [tab, setTab] = useState<'roles' | 'items' | 'flow'>('roles');
 
   if (!open) return null;
+
+  const infPrices = priceConfig?.informant ?? DEFAULT_PRICE_CONFIG.informant;
 
   return (
     <div
@@ -142,7 +148,9 @@ export const RulesModal: React.FC<RulesModalProps> = ({ open, onClose }) => {
                     <div key={item.id} className="p-3 rounded-lg bg-[#19130f] border border-white/10 space-y-1">
                       <div className="flex justify-between font-semibold text-white">
                         <span>{item.name}</span>
-                        <span className="font-mono-num text-amber-300">{item.price}ドル</span>
+                        <span className="font-mono-num text-amber-300">
+                          {getItemPrice(item.id, priceConfig)}ドル
+                        </span>
                       </div>
                       <p className="text-slate-300">{item.detail}</p>
                     </div>
@@ -155,13 +163,22 @@ export const RulesModal: React.FC<RulesModalProps> = ({ open, onClose }) => {
                   <div className="font-semibold text-slate-200">情報屋</div>
                   <div className="p-2.5 rounded-lg bg-[#19130f] border border-white/10 space-y-1 text-slate-300">
                     <div>
-                      <strong className="text-white">情報収集 (5ドル):</strong> 生存者1人の役職を見る。翌ターン（次が昼なら次の夜）判明。
+                      <strong className="text-white">
+                        情報収集 ({infPrices.investigate}ドル):
+                      </strong>{' '}
+                      生存者1人の役職を見る。翌ターン（次が昼なら次の夜）判明。
                     </div>
                     <div>
-                      <strong className="text-white">共犯者の目 (2ドル・共犯者専用):</strong> 人狼を1人知る（2人以上いる場合はランダムで1人判明）。
+                      <strong className="text-white">
+                        共犯者の目 ({infPrices.accomplice_eye}ドル・共犯者専用):
+                      </strong>{' '}
+                      人狼を1人知る（2人以上いる場合はランダムで1人判明）。
                     </div>
                     <div>
-                      <strong className="text-white">墓荒らし (3ドル):</strong> 死亡者1人の役職を見る。翌ターン（次が昼なら次の夜）判明。
+                      <strong className="text-white">
+                        墓荒らし ({infPrices.grave_rob}ドル):
+                      </strong>{' '}
+                      死亡者1人の役職を見る。翌ターン（次が昼なら次の夜）判明。
                     </div>
                   </div>
                 </div>

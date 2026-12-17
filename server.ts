@@ -4,13 +4,16 @@ import path from 'node:path';
 import express from 'express';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
+  DEFAULT_PRICE_CONFIG,
   DEFAULT_TRAIT_CONFIG,
   type GameSettings,
   type GameState,
+  type InformantActionType,
   type ItemId,
   type LobbyPlayer,
   type OnlineRoomLobby,
   type PhaseType,
+  type PriceConfig,
   type RoleConfig,
   type RoomSummary,
   type StartingTrait,
@@ -48,6 +51,7 @@ interface ServerRoom {
   maxPlayers: number;
   roles: RoleConfig;
   traitConfig: TraitConfig;
+  priceConfig: PriceConfig;
   startPhase: PhaseType;
   dayDurationSec: number;
   status: 'LOBBY' | 'PLAYING' | 'GAME_OVER';
@@ -116,6 +120,35 @@ function sanitizeTraitConfig(raw: unknown): TraitConfig {
   }
   if (enabledCount === 0) {
     result.normal = { enabled: true, weight: 100 };
+  }
+  return result;
+}
+
+function sanitizePriceConfig(raw: unknown): PriceConfig {
+  const result: PriceConfig = structuredClone(DEFAULT_PRICE_CONFIG);
+  if (!raw || typeof raw !== 'object') return result;
+  const obj = raw as {
+    items?: Record<string, unknown>;
+    informant?: Record<string, unknown>;
+  };
+  const clampPrice = (val: unknown, fallback: number): number => {
+    const num = Number(val);
+    if (!Number.isFinite(num)) return fallback;
+    return Math.max(0, Math.min(99, Math.round(num)));
+  };
+  if (obj.items && typeof obj.items === 'object') {
+    for (const k of Object.keys(result.items) as ItemId[]) {
+      if (k in obj.items) {
+        result.items[k] = clampPrice(obj.items[k], result.items[k]);
+      }
+    }
+  }
+  if (obj.informant && typeof obj.informant === 'object') {
+    for (const k of Object.keys(result.informant) as InformantActionType[]) {
+      if (k in obj.informant) {
+        result.informant[k] = clampPrice(obj.informant[k], result.informant[k]);
+      }
+    }
   }
   return result;
 }
@@ -242,6 +275,7 @@ function buildLobbyForPlayer(room: ServerRoom, playerName: string): OnlineRoomLo
     maxPlayers: room.maxPlayers,
     roles: room.roles,
     traitConfig: room.traitConfig,
+    priceConfig: room.priceConfig,
     startPhase: room.startPhase,
     dayDurationSec: room.dayDurationSec,
     players: room.lobbyPlayers.map((p) => ({ ...p })),
@@ -526,6 +560,7 @@ async function startServer() {
         const maxPlayers = Number(msg.maxPlayers);
         const roles = msg.roles as RoleConfig | undefined;
         const traitConfig = sanitizeTraitConfig(msg.traitConfig);
+        const priceConfig = sanitizePriceConfig(msg.priceConfig);
         const startPhase: PhaseType = msg.startPhase === 'DAY' ? 'DAY' : 'NIGHT';
         const dayDurationSec = sanitizeDayDurationSec(msg.dayDurationSec);
 
@@ -566,6 +601,7 @@ async function startServer() {
           maxPlayers,
           roles: { ...roles },
           traitConfig,
+          priceConfig,
           startPhase,
           dayDurationSec,
           status: 'LOBBY',
@@ -726,6 +762,7 @@ async function startServer() {
           playerNames: allNames,
           roles: boundRoom.roles,
           traitConfig: boundRoom.traitConfig,
+          priceConfig: boundRoom.priceConfig,
           startPhase: boundRoom.startPhase,
           dayDurationSec: boundRoom.dayDurationSec,
         };

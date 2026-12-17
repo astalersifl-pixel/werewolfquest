@@ -3,17 +3,25 @@ import {
   BookOpen,
   ChevronDown,
   ChevronUp,
+  Coins,
   DoorOpen,
   Play,
   PlusCircle,
   RefreshCw,
+  RotateCcw,
   SlidersHorizontal,
   Users,
 } from 'lucide-react';
 import {
+  DEFAULT_PRICE_CONFIG,
   GameMode,
   GameSettings,
+  INFORMANT_LABELS,
+  ITEM_CATALOG,
+  InformantActionType,
+  ItemId,
   PhaseType,
+  PriceConfig,
   ROLE_LABELS,
   RoleConfig,
   RoomSummary,
@@ -34,6 +42,7 @@ interface TitleSetupScreenProps {
     maxPlayers: number;
     roles: RoleConfig;
     traitConfig: TraitConfig;
+    priceConfig: PriceConfig;
     startPhase: PhaseType;
     dayDurationSec: number;
   }) => void;
@@ -42,6 +51,7 @@ interface TitleSetupScreenProps {
     playerName: string;
     passcode: string;
   }) => void;
+  onPriceConfigChange?: (priceConfig: PriceConfig) => void;
   onOpenRules: () => void;
 }
 
@@ -73,6 +83,7 @@ export const TitleSetupScreen: React.FC<TitleSetupScreenProps> = ({
   onStartLocalGame,
   onCreateOnlineRoom,
   onJoinOnlineRoom,
+  onPriceConfigChange,
   onOpenRules,
 }) => {
   const [mode, setMode] = useState<GameMode>(initialSettings.mode);
@@ -90,7 +101,11 @@ export const TitleSetupScreen: React.FC<TitleSetupScreenProps> = ({
   });
   const [roles, setRoles] = useState<RoleConfig>(initialSettings.roles);
   const [traitConfig, setTraitConfig] = useState<TraitConfig>(initialSettings.traitConfig);
+  const [priceConfig, setPriceConfig] = useState<PriceConfig>(() =>
+    structuredClone(initialSettings.priceConfig ?? DEFAULT_PRICE_CONFIG)
+  );
   const [showTraitEditor, setShowTraitEditor] = useState(false);
+  const [showPriceEditor, setShowPriceEditor] = useState(false);
   const [startPhase, setStartPhase] = useState<PhaseType>(initialSettings.startPhase);
   const [dayDurationSec, setDayDurationSec] = useState<number>(
     initialSettings.dayDurationSec ?? 90
@@ -174,6 +189,36 @@ export const TitleSetupScreen: React.FC<TitleSetupScreenProps> = ({
     }));
   };
 
+  const updateItemPrice = (itemId: ItemId, nextPrice: number) => {
+    const clamped = Math.max(0, Math.min(99, Math.round(nextPrice)));
+    setPriceConfig((prev) => {
+      const next: PriceConfig = {
+        ...prev,
+        items: { ...prev.items, [itemId]: clamped },
+      };
+      onPriceConfigChange?.(next);
+      return next;
+    });
+  };
+
+  const updateInformantPrice = (infType: InformantActionType, nextPrice: number) => {
+    const clamped = Math.max(0, Math.min(99, Math.round(nextPrice)));
+    setPriceConfig((prev) => {
+      const next: PriceConfig = {
+        ...prev,
+        informant: { ...prev.informant, [infType]: clamped },
+      };
+      onPriceConfigChange?.(next);
+      return next;
+    });
+  };
+
+  const resetPrices = () => {
+    const next = structuredClone(DEFAULT_PRICE_CONFIG);
+    setPriceConfig(next);
+    onPriceConfigChange?.(next);
+  };
+
   const handleStartLocal = () => {
     if (!isValidRoles || !isValidTraits) return;
     const activeNames = names.slice(0, playerCount).map((n, i) => {
@@ -186,6 +231,7 @@ export const TitleSetupScreen: React.FC<TitleSetupScreenProps> = ({
       playerNames: activeNames,
       roles,
       traitConfig,
+      priceConfig,
       startPhase,
       dayDurationSec,
     });
@@ -199,6 +245,7 @@ export const TitleSetupScreen: React.FC<TitleSetupScreenProps> = ({
       maxPlayers: playerCount,
       roles,
       traitConfig,
+      priceConfig,
       startPhase,
       dayDurationSec,
     });
@@ -534,7 +581,7 @@ export const TitleSetupScreen: React.FC<TitleSetupScreenProps> = ({
                     </button>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => setShowTraitEditor((v) => !v)}
@@ -543,6 +590,20 @@ export const TitleSetupScreen: React.FC<TitleSetupScreenProps> = ({
                       <SlidersHorizontal className="w-3 h-3 text-sky-300" />
                       <span>特性・確率</span>
                       {showTraitEditor ? (
+                        <ChevronUp className="w-3 h-3" />
+                      ) : (
+                        <ChevronDown className="w-3 h-3" />
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowPriceEditor((v) => !v)}
+                      className="px-2.5 py-1 rounded-md border border-white/10 bg-[#19130f] hover:border-amber-400/50 text-xs text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Coins className="w-3 h-3 text-amber-300" />
+                      <span>値段設定</span>
+                      {showPriceEditor ? (
                         <ChevronUp className="w-3 h-3" />
                       ) : (
                         <ChevronDown className="w-3 h-3" />
@@ -677,6 +738,131 @@ export const TitleSetupScreen: React.FC<TitleSetupScreenProps> = ({
                         少なくとも1つの特性を採用し、割合を1以上にしてください。
                       </p>
                     )}
+                  </div>
+                )}
+
+                {/* Expandable Price Editor */}
+                {showPriceEditor && (
+                  <div className="p-3 rounded-lg bg-[#19130f] border border-white/10 space-y-2.5">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-slate-300 font-medium">
+                        夜店・情報屋の値段設定（デフォルト維持）
+                      </span>
+                      <button
+                        type="button"
+                        onClick={resetPrices}
+                        className="px-2 py-0.5 rounded bg-white/5 hover:bg-white/10 border border-white/10 text-[11px] text-amber-200 inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>デフォルトに戻す</span>
+                      </button>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] text-slate-400">夜店アイテム</div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {Object.values(ITEM_CATALOG).map((item) => {
+                          const val = priceConfig.items[item.id];
+                          return (
+                            <div
+                              key={item.id}
+                              className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#2a201a] border border-white/10 text-xs"
+                            >
+                              <span className="text-slate-100 truncate">{item.name}</span>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={val <= 0}
+                                  onClick={() => updateItemPrice(item.id, val - 1)}
+                                  className="w-6 h-6 rounded bg-white/5 hover:bg-white/10 disabled:opacity-35 border border-white/10 font-mono-num cursor-pointer"
+                                  aria-label={`${item.name}の値段を下げる`}
+                                >
+                                  -
+                                </button>
+                                <input
+                                  type="text"
+                                  inputMode="numeric"
+                                  value={val}
+                                  onChange={(e) =>
+                                    updateItemPrice(
+                                      item.id,
+                                      Number(e.target.value.replace(/\D/g, '')) || 0
+                                    )
+                                  }
+                                  className="w-10 px-1 py-0.5 text-center font-mono-num bg-[#19130f] border border-white/10 rounded text-amber-300"
+                                  aria-label={`${item.name}の値段`}
+                                />
+                                <button
+                                  type="button"
+                                  disabled={val >= 99}
+                                  onClick={() => updateItemPrice(item.id, val + 1)}
+                                  className="w-6 h-6 rounded bg-white/5 hover:bg-white/10 disabled:opacity-35 border border-white/10 font-mono-num cursor-pointer"
+                                  aria-label={`${item.name}の値段を上げる`}
+                                >
+                                  +
+                                </button>
+                                <span className="text-[11px] text-slate-400">ドル</span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5 pt-1 border-t border-white/10">
+                      <div className="text-[11px] text-slate-400">情報屋</div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {(['investigate', 'accomplice_eye', 'grave_rob'] as const).map(
+                          (infKey) => {
+                            const val = priceConfig.informant[infKey];
+                            return (
+                              <div
+                                key={infKey}
+                                className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#2a201a] border border-white/10 text-xs"
+                              >
+                                <span className="text-slate-100 truncate">
+                                  {INFORMANT_LABELS[infKey]}
+                                </span>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    disabled={val <= 0}
+                                    onClick={() => updateInformantPrice(infKey, val - 1)}
+                                    className="w-6 h-6 rounded bg-white/5 hover:bg-white/10 disabled:opacity-35 border border-white/10 font-mono-num cursor-pointer"
+                                    aria-label={`${INFORMANT_LABELS[infKey]}の値段を下げる`}
+                                  >
+                                    -
+                                  </button>
+                                  <input
+                                    type="text"
+                                    inputMode="numeric"
+                                    value={val}
+                                    onChange={(e) =>
+                                      updateInformantPrice(
+                                        infKey,
+                                        Number(e.target.value.replace(/\D/g, '')) || 0
+                                      )
+                                    }
+                                    className="w-10 px-1 py-0.5 text-center font-mono-num bg-[#19130f] border border-white/10 rounded text-amber-300"
+                                    aria-label={`${INFORMANT_LABELS[infKey]}の値段`}
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={val >= 99}
+                                    onClick={() => updateInformantPrice(infKey, val + 1)}
+                                    className="w-6 h-6 rounded bg-white/5 hover:bg-white/10 disabled:opacity-35 border border-white/10 font-mono-num cursor-pointer"
+                                    aria-label={`${INFORMANT_LABELS[infKey]}の値段を上げる`}
+                                  >
+                                    +
+                                  </button>
+                                  <span className="text-[11px] text-slate-400">ドル</span>
+                                </div>
+                              </div>
+                            );
+                          }
+                        )}
+                      </div>
+                    </div>
                   </div>
                 )}
 

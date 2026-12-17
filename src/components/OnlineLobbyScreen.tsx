@@ -1,6 +1,13 @@
 import React, { useState } from 'react';
 import { BookOpen, Copy, Check, LogOut, Play, Users } from 'lucide-react';
-import { OnlineRoomLobby } from '../types/game';
+import {
+  DEFAULT_PRICE_CONFIG,
+  INFORMANT_LABELS,
+  ITEM_CATALOG,
+  InformantActionType,
+  ItemId,
+  OnlineRoomLobby,
+} from '../types/game';
 import { VoiceChatControls } from '../hooks/useVoiceChat';
 import { VoiceChatBar } from './VoiceChatBar';
 
@@ -83,6 +90,28 @@ export const OnlineLobbyScreen: React.FC<OnlineLobbyScreenProps> = ({
           <span className="text-slate-600">·</span>
           <span>昼会議: {lobby.dayDurationSec ?? 90}秒</span>
         </div>
+
+        {lobby.priceConfig && (() => {
+          const changed: string[] = [];
+          (Object.keys(DEFAULT_PRICE_CONFIG.items) as ItemId[]).forEach((id) => {
+            const v = lobby.priceConfig?.items?.[id];
+            if (typeof v === 'number' && v !== DEFAULT_PRICE_CONFIG.items[id]) {
+              changed.push(`${ITEM_CATALOG[id].name} ${v}ドル`);
+            }
+          });
+          (Object.keys(DEFAULT_PRICE_CONFIG.informant) as InformantActionType[]).forEach((id) => {
+            const v = lobby.priceConfig?.informant?.[id];
+            if (typeof v === 'number' && v !== DEFAULT_PRICE_CONFIG.informant[id]) {
+              changed.push(`${INFORMANT_LABELS[id]} ${v}ドル`);
+            }
+          });
+          if (changed.length === 0) return null;
+          return (
+            <div className="px-3 py-2 rounded-lg bg-[#19130f] border border-amber-400/25 text-xs text-amber-200 font-mono-num">
+              値段変更：{changed.join(' / ')}
+            </div>
+          );
+        })()}
 
         {errorMessage && (
           <div className="p-3 rounded-lg bg-red-950/40 border border-red-500/30 text-xs text-red-200">
