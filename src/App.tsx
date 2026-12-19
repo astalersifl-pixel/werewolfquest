@@ -36,6 +36,7 @@ import { GameBoard } from './components/GameBoard';
 import { GameOverScreen } from './components/GameOverScreen';
 import { DramaticCue, DramaticOverlay } from './components/DramaticOverlay';
 import { useVoiceChat } from './hooks/useVoiceChat';
+import { VoiceChatBar } from './components/VoiceChatBar';
 import { sound } from './utils/sound';
 
 const INITIAL_SETTINGS: GameSettings = {
@@ -559,23 +560,33 @@ export default function App() {
       const myPlayer = gameState.players.find((p) => p.id === myId);
       if (amIGiver && myPlayer) {
         return (
-          <GoodPersonSetupScreen
-            giver={myPlayer}
-            players={gameState.players}
-            onConfirmGift={(_gId, tId) => {
-              sound.playCoin();
-              sendWs({ type: 'game:action', action: { kind: 'goodPersonGift', targetId: tId } });
-            }}
-          />
+          <div className="min-h-screen bg-[#1e1713] text-[#f5efe8] flex flex-col">
+            <div className="max-w-xl w-full mx-auto px-4 pt-4">
+              <VoiceChatBar isOnline={true} voice={voice} />
+            </div>
+            <div className="flex-1">
+              <GoodPersonSetupScreen
+                giver={myPlayer}
+                players={gameState.players}
+                onConfirmGift={(_gId, tId) => {
+                  sound.playCoin();
+                  sendWs({ type: 'game:action', action: { kind: 'goodPersonGift', targetId: tId } });
+                }}
+              />
+            </div>
+          </div>
         );
       }
       return (
         <div className="min-h-screen bg-[#1e1713] text-[#f5efe8] flex items-center justify-center p-6">
-          <div className="max-w-md w-full bg-[#2a201a] border border-amber-200/15 rounded-xl p-6 text-center space-y-2">
-            <div className="font-display text-lg font-bold text-white">ゲーム準備中...</div>
-            <p className="text-xs text-stone-300">
-              「お人よし」特性のプレイヤーが1ドルを渡す相手を選択しています。
-            </p>
+          <div className="max-w-md w-full space-y-4">
+            <VoiceChatBar isOnline={true} voice={voice} />
+            <div className="bg-[#2a201a] border border-amber-200/15 rounded-xl p-6 text-center space-y-2">
+              <div className="font-display text-lg font-bold text-white">ゲーム準備中...</div>
+              <p className="text-xs text-stone-300">
+                「お人よし」特性のプレイヤーが1ドルを渡す相手を選択しています。
+              </p>
+            </div>
           </div>
         </div>
       );

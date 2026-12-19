@@ -1,5 +1,18 @@
-import React from 'react';
-import { Headphones, Mic, MicOff, PhoneOff, Radio, Skull, Moon, Sun } from 'lucide-react';
+import React, { useState } from 'react';
+import {
+  Headphones,
+  Mic,
+  MicOff,
+  PhoneOff,
+  Radio,
+  Skull,
+  Moon,
+  Sun,
+  SlidersHorizontal,
+  Volume1,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { VoiceChatControls } from '../hooks/useVoiceChat';
 
 interface VoiceChatBarProps {
@@ -8,6 +21,8 @@ interface VoiceChatBarProps {
 }
 
 export const VoiceChatBar: React.FC<VoiceChatBarProps> = ({ isOnline, voice }) => {
+  const [showPeerMixer, setShowPeerMixer] = useState(false);
+
   if (!isOnline) {
     return (
       <div className="px-3.5 py-2 rounded-xl bg-[#2a201a] border border-amber-200/15 flex items-center justify-between gap-3 text-xs text-slate-400">
@@ -62,6 +77,15 @@ export const VoiceChatBar: React.FC<VoiceChatBarProps> = ({ isOnline, voice }) =
         };
     }
   })();
+
+  const effectiveDisplayVolume = voice.deafened ? 0 : voice.volume;
+  const remotePeers = voice.peers.filter((p) => p.playerName !== voice.myName);
+  const VolumeIcon =
+    effectiveDisplayVolume === 0
+      ? VolumeX
+      : effectiveDisplayVolume < 50
+        ? Volume1
+        : Volume2;
 
   return (
     <div className="bg-[#2a201a] border border-amber-200/15 rounded-xl px-3.5 py-2.5 space-y-2">
@@ -133,6 +157,94 @@ export const VoiceChatBar: React.FC<VoiceChatBarProps> = ({ isOnline, voice }) =
       </div>
 
       <div className="sm:hidden text-[11px] text-slate-400">{channelMeta.detail}</div>
+
+      {/* Always-available Voice Volume Control (independent of join/night/death state) */}
+      <div className="pt-1.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+          <button
+            type="button"
+            onClick={voice.toggleDeafen}
+            className={`p-1 rounded-md border transition-colors cursor-pointer shrink-0 ${
+              voice.deafened || voice.volume === 0
+                ? 'bg-red-950/40 border-red-400/35 text-red-300 hover:bg-red-900/50'
+                : 'bg-[#19130f] border-white/10 text-amber-200 hover:bg-white/10'
+            }`}
+            aria-label={voice.deafened ? '通話音声をオンにする' : '通話音声を消音する'}
+            title={voice.deafened ? '通話音声をオンにする' : '通話音声を消音する'}
+          >
+            <VolumeIcon className="w-3.5 h-3.5" />
+          </button>
+          <span className="text-slate-400 whitespace-nowrap shrink-0">通話音量</span>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={effectiveDisplayVolume}
+            onChange={(e) => voice.setVolume(Number(e.target.value))}
+            aria-label="ボイスチャット音量"
+            className="flex-1 h-1.5 accent-amber-400 cursor-pointer min-w-[80px]"
+          />
+          <span className="font-mono-num text-amber-200 w-10 text-right shrink-0">
+            {effectiveDisplayVolume}%
+          </span>
+        </div>
+
+        {remotePeers.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setShowPeerMixer((prev) => !prev)}
+            className={`px-2 py-1 rounded-md border text-[11px] inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+              showPeerMixer
+                ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                : 'bg-[#19130f] border-white/10 text-slate-300 hover:text-white'
+            }`}
+          >
+            <SlidersHorizontal className="w-3 h-3" />
+            <span>個別音量</span>
+          </button>
+        )}
+      </div>
+
+      {showPeerMixer && remotePeers.length > 0 && (
+        <div className="p-2.5 rounded-lg bg-[#19130f] border border-white/10 space-y-2">
+          {remotePeers.map((peer) => {
+            const pVol = voice.peerVolumes[peer.playerName] ?? 100;
+            return (
+              <div
+                key={peer.playerName}
+                className="flex items-center gap-2 text-xs"
+              >
+                {peer.muted ? (
+                  <MicOff className="w-3 h-3 text-slate-500 shrink-0" />
+                ) : (
+                  <Mic
+                    className={`w-3 h-3 shrink-0 ${
+                      peer.speaking ? 'text-emerald-300' : 'text-slate-400'
+                    }`}
+                  />
+                )}
+                <span className="text-slate-200 truncate w-20 sm:w-24 shrink-0">
+                  {peer.playerName}
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={pVol}
+                  onChange={(e) => voice.setPeerVolume(peer.playerName, Number(e.target.value))}
+                  aria-label={`${peer.playerName} の通話音量`}
+                  className="flex-1 h-1.5 accent-amber-400 cursor-pointer"
+                />
+                <span className="font-mono-num text-amber-200 w-10 text-right shrink-0">
+                  {pVol}%
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {voice.error && (
         <div className="text-xs text-red-300 bg-red-950/40 border border-red-500/30 rounded-lg px-2.5 py-1.5">

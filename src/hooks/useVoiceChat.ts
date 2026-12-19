@@ -9,6 +9,7 @@ export type VoiceChannelMode =
   | 'POST_GAME';
 
 export interface VoiceChatControls {
+  myName: string;
   joined: boolean;
   connecting: boolean;
   error: string | null;
@@ -18,9 +19,15 @@ export interface VoiceChatControls {
   speaking: boolean;
   channelMode: VoiceChannelMode;
   peers: VoicePeerInfo[];
+  volume: number;
+  deafened: boolean;
+  peerVolumes: Record<string, number>;
   joinVoice: () => Promise<void>;
   leaveVoice: () => void;
   toggleMute: () => void;
+  setVolume: (volume: number) => void;
+  toggleDeafen: () => void;
+  setPeerVolume: (playerName: string, volume: number) => void;
 }
 
 interface UseVoiceChatParams {
@@ -39,6 +46,42 @@ const RTC_CONFIG: RTCConfiguration = {
     { urls: 'stun:stun1.l.google.com:19302' },
   ],
 };
+
+const VOICE_VOLUME_KEY = 'werewolfquest_voice_volume';
+const VOICE_PEER_VOLUMES_KEY = 'werewolfquest_voice_peer_volumes';
+
+function clampVolume(value: number): number {
+  if (!Number.isFinite(value)) return 100;
+  return Math.max(0, Math.min(100, Math.round(value)));
+}
+
+function loadStoredVolume(): number {
+  try {
+    const raw = window.localStorage.getItem(VOICE_VOLUME_KEY);
+    if (raw === null) return 100;
+    return clampVolume(Number(raw));
+  } catch {
+    return 100;
+  }
+}
+
+function loadStoredPeerVolumes(): Record<string, number> {
+  try {
+    const raw = window.localStorage.getItem(VOICE_PEER_VOLUMES_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: Record<string, number> = {};
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        out[k] = clampVolume(v);
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
 
 function findPlayerByName(state: GameState | null, name: string): Player | undefined {
   if (!state) return undefined;
@@ -95,6 +138,18 @@ export function useVoiceChat({
   const [error, setError] = useState<string | null>(null);
   const [userMuted, setUserMuted] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  const [volume, setVolumeState] = useState<number>(() => loadStoredVolume());
+  const [deafened, setDeafened] = useState(false);
+  const [peerVolumes, setPeerVolumes] = useState<Record<string, number>>(() =>
+    loadStoredPeerVolumes()
+  );
+
+  const volumeRef = useRef(volume);
+  const deafenedRef = useRef(deafened);
+  const peerVolumesRef = useRef(peerVolumes);
+  volumeRef.current = volume;
+  deafenedRef.current = deafened;
+  peerVolumesRef.current = peerVolumes;
 
   const localStreamRef = useRef<MediaStream | null>(null);
   const peersMapRef = useRef<Map<string, RTCPeerConnection>>(new Map());
@@ -227,11 +282,14 @@ export function useVoiceChat({
 
       const audioEl = audioElsRef.current.get(peerName);
       if (audioEl) {
-        const allowHear = joined && canHearPeer(myPlayer, peerPlayer, gameState);
-        audioEl.muted = !allowHear;
+        const allowHear = joined && !deafened && canHearPeer(myPlayer, peerPlayer, gameState);
+        const peerVol = peerVolumes[peerName] ?? 100;
+        const effectiveVol = deafened ? 0 : (volume / 100) * (peerVol / 100);
+        audioEl.volume = Math.max(0, Math.min(1, effectiveVol));
+        audioEl.muted = !allowHear || effectiveVol === 0;
       }
     }
-  }, [joined, effectiveMuted, gameState, myPlayer, incomingPeers]);
+  }, [joined, effectiveMuted, gameState, myPlayer, incomingPeers, volume, deafened, peerVolumes]);
 
   // Sync voice mute/speaking status to server
   useEffect(() => {
@@ -287,7 +345,11 @@ export function useVoiceChat({
         const remoteStream = event.streams[0] ?? new MediaStream([event.track]);
         audioEl.srcObject = remoteStream;
         const peerPlayer = findPlayerByName(gameState, peerName);
-        audioEl.muted = !canHearPeer(myPlayer, peerPlayer, gameState);
+        const peerVol = peerVolumesRef.current[peerName] ?? 100;
+        const effectiveVol = deafenedRef.current ? 0 : (volumeRef.current / 100) * (peerVol / 100);
+        audioEl.volume = Math.max(0, Math.min(1, effectiveVol));
+        audioEl.muted =
+          deafenedRef.current || effectiveVol === 0 || !canHearPeer(myPlayer, peerPlayer, gameState);
         audioEl.play().catch(() => {});
       };
 
@@ -478,7 +540,38 @@ export function useVoiceChat({
     });
   }, [joined, lockedByNight]);
 
+  const setVolume = useCallback((nextVolume: number) => {
+    const clamped = clampVolume(nextVolume);
+    setVolumeState(clamped);
+    if (clamped > 0 && deafenedRef.current) {
+      setDeafened(false);
+    }
+    try {
+      window.localStorage.setItem(VOICE_VOLUME_KEY, String(clamped));
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const toggleDeafen = useCallback(() => {
+    setDeafened((prev) => !prev);
+  }, []);
+
+  const setPeerVolume = useCallback((playerName: string, nextVolume: number) => {
+    const clamped = clampVolume(nextVolume);
+    setPeerVolumes((prev) => {
+      const updated = { ...prev, [playerName]: clamped };
+      try {
+        window.localStorage.setItem(VOICE_PEER_VOLUMES_KEY, JSON.stringify(updated));
+      } catch {
+        // Ignore storage errors
+      }
+      return updated;
+    });
+  }, []);
+
   return {
+    myName,
     joined,
     connecting,
     error,
@@ -488,8 +581,14 @@ export function useVoiceChat({
     speaking,
     channelMode,
     peers: incomingPeers,
+    volume,
+    deafened,
+    peerVolumes,
     joinVoice,
     leaveVoice,
     toggleMute,
+    setVolume,
+    toggleDeafen,
+    setPeerVolume,
   };
 }
